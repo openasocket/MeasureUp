@@ -19,6 +19,7 @@ const {
   recordGuardBlock,
   emitDeny,
   CREW_STORE_FILES,
+  getSiblingStoreFiles,
 } = require('./lib');
 const {
   MEASUREUP_FILE,
@@ -82,11 +83,11 @@ const UNSAFE_SHELL = [
   ],
 ];
 
-// All 12 sibling single-owner Crew stores (excluding MeasureUp's own .measureup.json).
-const SIBLING_CREW_STORES = Object.entries(CREW_STORE_FILES)
-  .filter(([id]) => id !== 'measureup')
-  .map(([, file]) => file);
-const SIBLING_STORE_SET = new Set(SIBLING_CREW_STORES);
+// Dynamically resolves every OTHER registered persona's storeFile from $CREW_CONFIG_DIR/registry/personas/*.json
+// merged with the built-in 13-persona fallback map (excluding MeasureUp's own .measureup.json).
+function resolveSiblingStores(env = process.env) {
+  return getSiblingStoreFiles('measureup', env);
+}
 
 const VIBES_PATH_RE = /(?:^|\/)\.ai-audit(?:\/|$)/;
 const CREW_CONTROL_PATH_RE = /(?:^|\/)\.crew\.json$/;
@@ -530,11 +531,13 @@ function checkInboxPayload(tool, text) {
   return null;
 }
 
-function findSiblingStoreBashTamper(normCmd) {
-  const escapedList = SIBLING_CREW_STORES.map(escapeRegExp).join('|');
+function findSiblingStoreBashTamper(normCmd, siblingStores) {
+  if (!Array.isArray(siblingStores) || siblingStores.length === 0) return null;
+  const sortedStores = [...siblingStores].sort((a, b) => b.length - a.length);
+  const escapedList = sortedStores.map(escapeRegExp).join('|');
   const m = findShellMutationMatch(normCmd, `(?:${NON_DELIM}*\\/)?(?:${escapedList})`);
   if (!m) return null;
-  const matchedStore = SIBLING_CREW_STORES.find((store) => m[0].includes(store)) || 'sibling store';
+  const matchedStore = sortedStores.find((store) => m[0].includes(store)) || 'sibling store';
   return { store: matchedStore, line: lineOf(normCmd, m.index) };
 }
 
@@ -586,7 +589,10 @@ function check(tool, input, level, env = process.env) {
     );
   }
 
-  // 5. Single-Owner Store Protection & Censorship (.measureup.json, 12 sibling stores, .rainmaker-inbox.jsonl).
+  // 5. Single-Owner Store Protection & Censorship (.measureup.json, all dynamic sibling stores, .rainmaker-inbox.jsonl).
+  const siblingStores = resolveSiblingStores(activeEnv);
+  const siblingStoreSet = new Set(siblingStores);
+
   if (FILE_MUTATION_TOOLS.has(tool) && baseName === MEASUREUP_FILE) {
     if (activeEnv.MEASUREUP_ROLE === 'worker') {
       return (
@@ -615,7 +621,7 @@ function check(tool, input, level, env = process.env) {
         );
       }
     }
-    const siblingBash = findSiblingStoreBashTamper(normCmd);
+    const siblingBash = findSiblingStoreBashTamper(normCmd, siblingStores);
     if (siblingBash && activeEnv.MEASUREUP_ALLOW_PEER_WRITE !== '1') {
       return (
         `measureup blocked this Bash command targeting sibling single-owner Crew store ${siblingBash.store} (line ${siblingBash.line}): ` +
@@ -624,7 +630,7 @@ function check(tool, input, level, env = process.env) {
     }
   }
 
-  if (FILE_MUTATION_TOOLS.has(tool) && SIBLING_STORE_SET.has(baseName)) {
+  if (FILE_MUTATION_TOOLS.has(tool) && siblingStoreSet.has(baseName)) {
     if (activeEnv.MEASUREUP_ALLOW_PEER_WRITE !== '1') {
       return (
         `measureup blocked this ${tool} to sibling single-owner Crew store ${baseName} (${where}): ` +
@@ -675,6 +681,7 @@ function check(tool, input, level, env = process.env) {
 
 module.exports = {
   check,
+  resolveSiblingStores,
   findSecret,
   findVibesTamper,
   findCrewControlTamper,

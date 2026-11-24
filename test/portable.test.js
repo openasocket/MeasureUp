@@ -108,6 +108,7 @@ test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored br
     'SPEC.md',
     'README.md',
     'LICENSE',
+    'crew-persona.json',
     'package.json',
     'plugin.json',
     'gemini-extension.json',
@@ -552,6 +553,126 @@ test('scripts/install-all.js: RT-GATE-10 buildSafeSpawnSpec, strict Grok TOML me
       'all 8 synthetic harness directories should be detected in dry-run'
     );
     assert.deepStrictEqual(afterTree, beforeTree, 'dryRun: true must not mutate disk');
+    assert.ok(report.registry && report.registry.dryRun === true);
+    assert.equal(report.registry.registered, false);
+    assert.ok(report.registry.descriptorPath.endsWith(path.join('registry', 'personas', 'measureup.json')));
+    assert.ok(installer.formatSyncReport(report).includes(report.registry.descriptorPath));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 5. Locked Canon §4.5 — crew-persona.json Schema & Atomic Drop-In Registration
+// ---------------------------------------------------------------------------
+
+test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic registry presence (+ --dry-run no-op)', () => {
+  const pkg = readJson('package.json');
+  const manifest = readJson('crew-persona.json');
+
+  // (a) Verify exact locked §4.5 schema & field values
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.id, 'measureup');
+  assert.equal(manifest.handle, 'MeasureUp');
+  assert.equal(manifest.version, pkg.version);
+  assert.equal(manifest.kind, 'universal');
+  assert.equal(manifest.squad, 'growth');
+  assert.equal(manifest.pipelinePriority, 120);
+  assert.equal(manifest.storeFile, '.measureup.json');
+  assert.equal(manifest.wireEnvelope, '[MEASUREUP-METRIC]');
+  assert.deepStrictEqual(manifest.alterEgos, [
+    { id: 'dave', name: 'Delta Dave' },
+    { id: 'dana', name: 'Delta Dana' },
+  ]);
+  assert.equal(manifest.themePosture, 'dual-adaptive');
+  assert.deepStrictEqual(manifest.gates, [
+    'Instrumented-Clean',
+    'Statistically-Honest',
+    'Margin-Positive',
+  ]);
+  assert.equal(
+    manifest.pushbackDomain,
+    'Vanity metrics, underpowered A/B calls, unmeasured LLM/API COGS erosion, missing event instrumentation'
+  );
+  assert.equal(manifest.memoryNamespace, 'memory/agents/measureup');
+  assert.equal(manifest.enclaveAware, true);
+  assert.equal(manifest.installerScript, 'scripts/install-all.js');
+
+  const actualSkillDirs = fs
+    .readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
+    .filter((ent) => ent.isDirectory())
+    .map((ent) => ent.name)
+    .sort();
+  assert.deepStrictEqual([...manifest.skills].sort(), actualSkillDirs);
+  assert.ok(installer.SYNC_ITEMS.includes('crew-persona.json'));
+
+  const validated = installer.readAndValidatePersonaManifest(ROOT);
+  assert.deepStrictEqual(validated, manifest);
+
+  // (b) Verify scripts/install-all.js atomic drop-in registration & --dry-run zero writes
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-reg-45-'));
+  try {
+    const fakeHome = path.join(tmp, 'home');
+    const crewDir = path.join(tmp, 'crew-cfg');
+    fs.mkdirSync(fakeHome, { recursive: true });
+
+    const installScript = path.join(ROOT, 'scripts', 'install-all.js');
+    const isolatedEnv = {
+      ...process.env,
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
+      CREW_CONFIG_DIR: crewDir,
+      PATH: '',
+    };
+
+    // --dry-run logs target path cleanly and creates/writes NOTHING
+    const dryStdout = execFileSync(process.execPath, [installScript, '--dry-run'], {
+      cwd: ROOT,
+      env: isolatedEnv,
+      encoding: 'utf8',
+    });
+    const expectedDescPath = path.join(crewDir, 'registry', 'personas', 'measureup.json');
+    const expectedPresencePath = path.join(crewDir, 'registry', 'presence.jsonl');
+    assert.ok(dryStdout.includes(expectedDescPath), 'dry-run output must log descriptor target path');
+    assert.equal(fs.existsSync(crewDir), false, '--dry-run must not create CREW_CONFIG_DIR or registry files');
+
+    // Live --no-pull run writes ONLY measureup.json atomically and appends one <4096B LF-only presence event
+    const siblingPath = path.join(crewDir, 'registry', 'personas', 'rainmaker.json');
+    fs.mkdirSync(path.dirname(siblingPath), { recursive: true });
+    const siblingSeed = '{"schemaVersion":1,"id":"rainmaker","pipelinePriority":20,"storeFile":".rainmaker.json"}\n';
+    fs.writeFileSync(siblingPath, siblingSeed, 'utf8');
+
+    const liveStdout = execFileSync(process.execPath, [installScript, '--no-pull'], {
+      cwd: ROOT,
+      env: isolatedEnv,
+      encoding: 'utf8',
+    });
+    assert.ok(liveStdout.includes(expectedDescPath));
+    assert.equal(fs.existsSync(expectedDescPath), true);
+    assert.equal(fs.existsSync(expectedPresencePath), true);
+
+    // Sibling descriptor left completely untouched
+    assert.equal(fs.readFileSync(siblingPath, 'utf8'), siblingSeed);
+
+    // Descriptor matches crew-persona.json verbatim
+    const writtenDesc = JSON.parse(fs.readFileSync(expectedDescPath, 'utf8'));
+    assert.deepStrictEqual(writtenDesc, manifest);
+
+    // Presence JSONL is LF-only, < 4096 bytes, valid JSON with all required §4.5 fields
+    const presenceRaw = fs.readFileSync(expectedPresencePath, 'utf8');
+    assert.equal(presenceRaw.includes('\r'), false, 'presence.jsonl must be LF-only');
+    assert.ok(presenceRaw.endsWith('\n'));
+    const lines = presenceRaw.trimEnd().split('\n');
+    assert.equal(lines.length, 1);
+    assert.ok(Buffer.byteLength(`${lines[0]}\n`, 'utf8') < 4096);
+    const evt = JSON.parse(lines[0]);
+    assert.equal(evt.event, 'installed');
+    assert.equal(evt.id, 'measureup');
+    assert.equal(evt.handle, 'MeasureUp');
+    assert.equal(evt.version, pkg.version);
+    assert.equal(evt.pipelinePriority, 120);
+    assert.equal(evt.storeFile, '.measureup.json');
+    assert.ok(typeof evt.tsIso === 'string' && !Number.isNaN(Date.parse(evt.tsIso)));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
