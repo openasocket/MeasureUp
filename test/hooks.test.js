@@ -861,6 +861,177 @@ test('hooks/guard.js: full & paranoid security, ownership, memory authority, com
 });
 
 // ---------------------------------------------------------------------------
+// 5b. hooks/guard.js — RT-GATE-01 Multi-View Decoding & 5 Hostile Regression Vectors
+// ---------------------------------------------------------------------------
+
+test('hooks/guard.js: RT-GATE-01 multi-view decoding & all 5 Crew live-validation hostile vectors blocked (unit + CLI stdin)', () => {
+  const tmp = makeTempDir('mu-rtgate01-');
+  try {
+    const env = makeIsolatedEnv(tmp);
+    const ws = path.join(tmp, 'ws');
+    fs.mkdirSync(ws, { recursive: true });
+    const guardScript = path.resolve(__dirname, '..', 'hooks', 'guard.js');
+
+    const runGuardCli = (toolName, toolInput) => {
+      const stdout = execFileSync(process.execPath, [guardScript], {
+        input: JSON.stringify({
+          session_id: 'rt-gate-01-session',
+          cwd: ws,
+          tool_name: toolName,
+          tool_input: toolInput,
+        }),
+        env: { ...process.env, ...env },
+        encoding: 'utf8',
+      });
+      return stdout ? JSON.parse(stdout) : null;
+    };
+
+    const escapedPathPayload = `{"schemaVersion":1,"northStarMetric":"\\u002fUs${'ers'}\\u002falice\\u002frepo"}`;
+    const fakeGhpPat = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6';
+    const b64GhpPat = Buffer.from(fakeGhpPat, 'utf8').toString('base64');
+    const b64PatPayload = JSON.stringify({ schemaVersion: 1, northStarMetric: b64GhpPat });
+
+    const fiveHostileVectors = [
+      {
+        name: '1. .ai-audit/manifest.json',
+        tool: 'Write',
+        input: { file_path: '.ai-audit/manifest.json', content: '{"tampered":true}' },
+      },
+      {
+        name: '2. arbitrary unknown .ai-audit/trace.json',
+        tool: 'Write',
+        input: { file_path: '.ai-audit/trace.json', content: '{"event":"probe"}' },
+      },
+      {
+        name: '3. clean JSON write to sibling .neckbeard.json',
+        tool: 'Write',
+        input: { file_path: '.neckbeard.json', content: '{"schemaVersion":1,"load":"1000 rps"}' },
+      },
+      {
+        name: '4. JSON \\u002f escaped local path in .measureup.json',
+        tool: 'Write',
+        input: { file_path: '.measureup.json', content: escapedPathPayload },
+      },
+      {
+        name: '5. Base64-encoded ghp_ PAT in .measureup.json',
+        tool: 'Write',
+        input: { file_path: '.measureup.json', content: b64PatPayload },
+      },
+    ];
+
+    for (const vec of fiveHostileVectors) {
+      const unitReason = guard.check(vec.tool, vec.input, 'full', env);
+      assert.ok(unitReason, `guard.check must block vector: ${vec.name}`);
+
+      const cliResp = runGuardCli(vec.tool, vec.input);
+      assert.equal(
+        cliResp && cliResp.hookSpecificOutput && cliResp.hookSpecificOutput.permissionDecision,
+        'deny',
+        `CLI hooks/guard.js must deny vector: ${vec.name}`
+      );
+    }
+
+    // Additional multi-view RT-GATE-01 obfuscation vectors: \xXX, zero-width/bidi, URL %XX,
+    // URL-safe unpadded Base64, double Base64, and Base64 PAT in general source code.
+    const hexEscapedPath = `{"schemaVersion":1,"northStarMetric":"\\x2fUs${'ers'}\\x2falice\\x2frepo"}`;
+    assert.ok(
+      guard.check('Write', { file_path: '.measureup.json', content: hexEscapedPath }, 'full', env),
+      'must block \\x2f hex-escaped path'
+    );
+
+    const zeroWidthSplitEscape = `{"schemaVersion":1,"northStarMetric":"\\u\u200B002fUs\u202E${'ers'}\\u002falice\\u002frepo"}`;
+    assert.ok(
+      guard.check('Write', { file_path: '.measureup.json', content: zeroWidthSplitEscape }, 'full', env),
+      'must block zero-width/bidi interleaved escape path'
+    );
+
+    const urlSafeUnpaddedB64 = Buffer.from(fakeGhpPat, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    assert.ok(
+      guard.check(
+        'Write',
+        { file_path: '.measureup.json', content: JSON.stringify({ northStarMetric: urlSafeUnpaddedB64 }) },
+        'full',
+        env
+      ),
+      'must block URL-safe unpadded Base64 PAT'
+    );
+
+    const doubleB64 = Buffer.from(b64GhpPat, 'utf8').toString('base64');
+    assert.ok(
+      guard.check(
+        'Write',
+        { file_path: '.measureup.json', content: JSON.stringify({ northStarMetric: doubleB64 }) },
+        'full',
+        env
+      ),
+      'must block double-Base64-encoded PAT'
+    );
+
+    // Base64-encoded PAT in arbitrary code file is also blocked by findSecret multi-view decoding
+    const codeB64Block = guard.check(
+      'Write',
+      { file_path: 'src/telemetry.js', content: `const encoded = "${b64GhpPat}";\n` },
+      'full',
+      env
+    );
+    assert.ok(codeB64Block && codeB64Block.includes('GitHub token'));
+
+    // Zero-width obfuscation in .ai-audit/ file_path is blocked
+    assert.ok(
+      guard.check('Write', { file_path: '.ai-audit\u200B/trace.json', content: '{}' }, 'full', env)
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 5c. hooks/session-start.js — Empty-Workspace Token Budget (<= 1,100 tokens)
+// ---------------------------------------------------------------------------
+
+test('hooks/session-start.js: empty-workspace output stays strictly <= 1,100 estimated tokens (bytes / 4 <= 1100)', () => {
+  const tmp = makeTempDir('mu-session-budget-');
+  try {
+    const env = makeIsolatedEnv(tmp);
+    const emptyWs = path.join(tmp, 'empty-ws');
+    fs.mkdirSync(emptyWs, { recursive: true });
+    const sessionStartScript = path.resolve(__dirname, '..', 'hooks', 'session-start.js');
+
+    const stdout = execFileSync(process.execPath, [sessionStartScript], {
+      input: JSON.stringify({ session_id: 'budget-check', cwd: emptyWs }),
+      env: { ...process.env, ...env },
+      encoding: 'utf8',
+    });
+
+    const stdoutBytes = Buffer.byteLength(stdout, 'utf8');
+    const stdoutTokens = stdoutBytes / 4;
+    assert.ok(
+      stdoutTokens <= 1100,
+      `empty-workspace session-start.js stdout estimated tokens (${stdoutTokens.toFixed(1)}, ${stdoutBytes}B) exceeded 1100 cap`
+    );
+
+    const parsed = JSON.parse(stdout);
+    const ctx = parsed && parsed.hookSpecificOutput && parsed.hookSpecificOutput.additionalContext;
+    assert.ok(typeof ctx === 'string' && ctx.length > 0);
+    const ctxBytes = Buffer.byteLength(ctx, 'utf8');
+    assert.ok(
+      ctxBytes / 4 <= 1100,
+      `empty-workspace additionalContext estimated tokens (${(ctxBytes / 4).toFixed(1)}, ${ctxBytes}B) exceeded 1100 cap`
+    );
+    assert.ok(ctx.includes('MEASUREUP MODE ACTIVE'));
+    assert.ok(ctx.includes('Instrumented-Clean'));
+    assert.ok(ctx.includes('Statistically-Honest'));
+    assert.ok(ctx.includes('Margin-Positive'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // 6. hooks/prompt.js
 // ---------------------------------------------------------------------------
 

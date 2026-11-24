@@ -25,6 +25,8 @@ const {
   RAINMAKER_INBOX_FILE,
   MAX_INBOX_LINE_BYTES,
   PII_PATTERNS,
+  normalizeUnicode,
+  buildInspectionViews,
   luhnCheck,
   findSensitiveViolation,
   checkMeasureupJson,
@@ -94,8 +96,15 @@ function lineOf(text, index) {
   return text.slice(0, index).split('\n').length;
 }
 
+function extractFilePath(input) {
+  const i = input || {};
+  return String(
+    i.file_path || i.path || i.filePath || i.notebook_path || i.target_file || ''
+  );
+}
+
 function normalizePosix(p) {
-  const cleaned = String(p || '').replace(/\\/g, '/').trim();
+  const cleaned = normalizeUnicode(String(p || '')).replace(/\\/g, '/').trim();
   if (!cleaned) return '';
   return path.posix.normalize(cleaned);
 }
@@ -155,7 +164,7 @@ function findVibesTamper(tool, input) {
     return null;
   }
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
     if (VIBES_PATH_RE.test(norm)) return { where: rawPath, line: 1 };
@@ -172,7 +181,7 @@ function findCrewControlTamper(tool, input) {
     return null;
   }
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
     if (CREW_CONTROL_PATH_RE.test(norm)) return { where: rawPath, line: 1 };
@@ -182,16 +191,27 @@ function findCrewControlTamper(tool, input) {
 
 function findRegulatedMarker(text) {
   const str = String(text == null ? '' : text);
-  for (const rule of PII_PATTERNS) {
-    if (rule.name === 'ssn') continue;
-    const m = rule.re.exec(str);
-    if (m) return { kind: rule.name, line: lineOf(str, m.index) };
-  }
-  const panCandidates = str.matchAll(/\b[3-6](?:[\d -]{12,22}\d)\b/g);
-  for (const match of panCandidates) {
-    const digits = match[0].replace(/\D+/g, '');
-    if (digits.length >= 13 && digits.length <= 19 && luhnCheck(digits)) {
-      return { kind: 'pci-pan', line: lineOf(str, match.index) };
+  const views = buildInspectionViews(str);
+  for (const view of views) {
+    for (const rule of PII_PATTERNS) {
+      if (rule.name === 'ssn') continue;
+      const m = rule.re.exec(view.text);
+      if (m) {
+        return {
+          kind: view.kind === 'raw' ? rule.name : `${rule.name} [${view.kind}]`,
+          line: view.kind === 'raw' ? lineOf(str, m.index) : 1,
+        };
+      }
+    }
+    const panCandidates = view.text.matchAll(/\b[3-6](?:[\d -]{12,22}\d)\b/g);
+    for (const match of panCandidates) {
+      const digits = match[0].replace(/\D+/g, '');
+      if (digits.length >= 13 && digits.length <= 19 && luhnCheck(digits)) {
+        return {
+          kind: view.kind === 'raw' ? 'pci-pan' : `pci-pan [${view.kind}]`,
+          line: view.kind === 'raw' ? lineOf(str, match.index) : 1,
+        };
+      }
     }
   }
   return null;
@@ -252,7 +272,7 @@ function findMemoryPoisoning(tool, input, env = process.env) {
   if (!hasUntrusted) return null;
 
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     const target = classifyMemoryTarget(rawPath, env);
     if (target && target.isProtectedAuthorityBucket) {
       const m = UNTRUSTED_PAYLOAD_RE.exec(text) || YAML_UNTRUSTED_TIER_RE.exec(text);
@@ -296,7 +316,7 @@ function findCompartmentBreach(tool, input, env = process.env) {
   if (!regulated) return null;
 
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     const norm = normalizePosix(rawPath);
     if (/(?:^|\/)\.measureup\.json$/.test(norm)) {
       return { marker: regulated.kind, where: rawPath, line: regulated.line, scope: '.measureup.json' };
@@ -335,15 +355,31 @@ function findCompartmentBreach(tool, input, env = process.env) {
 
 function findSecret(text, level, env = process.env) {
   const str = String(text == null ? '' : text);
-  for (const [kind, re] of SECRETS) {
-    const m = re.exec(str);
-    if (m) return { kind, line: lineOf(str, m.index) };
-  }
+  const views = buildInspectionViews(str);
   const strict = level === 'paranoid' || (env && env.MEASUREUP_GATEKEEPER === '1');
-  if (strict) {
-    const m = GENERIC_SECRET.exec(str);
-    if (m && !PLACEHOLDER.test(m[1])) {
-      return { kind: 'credential assigned a literal value', line: lineOf(str, m.index) };
+  for (const view of views) {
+    for (const [kind, re] of SECRETS) {
+      const m = re.exec(view.text);
+      if (m) {
+        return {
+          kind: view.kind === 'raw' ? kind : `${kind} (${view.kind})`,
+          line: view.kind === 'raw' ? lineOf(str, m.index) : 1,
+          view: view.kind,
+        };
+      }
+    }
+    if (strict) {
+      const m = GENERIC_SECRET.exec(view.text);
+      if (m && !PLACEHOLDER.test(m[1])) {
+        return {
+          kind:
+            view.kind === 'raw'
+              ? 'credential assigned a literal value'
+              : `credential assigned a literal value (${view.kind})`,
+          line: view.kind === 'raw' ? lineOf(str, m.index) : 1,
+          view: view.kind,
+        };
+      }
     }
   }
   return null;
@@ -381,10 +417,9 @@ function checkMeasureupEditFragment(tool, input, text, enforceStrictGates) {
     return `.measureup.json censorship violation (${violation}): secrets, URLs, IPs, emails, PII, CUI/PHI/PAN, internal hostnames, and local paths are strictly forbidden`;
   }
 
-  if (!enforceStrictGates) return null;
-
-  // If the target .measureup.json exists on disk and old_string/edits can be simulated, validate full JSON state.
-  const filePath = input && input.file_path;
+  // If the target .measureup.json exists on disk and old_string/edits can be simulated,
+  // validate the full resulting JSON state (closes split-edit obfuscation & strict-gate bypasses).
+  const filePath = extractFilePath(input);
   if (filePath && fs.existsSync(filePath)) {
     try {
       let simulated = fs.readFileSync(filePath, 'utf8');
@@ -405,13 +440,15 @@ function checkMeasureupEditFragment(tool, input, text, enforceStrictGates) {
         applied = allApplied;
       }
       if (applied) {
-        const simErr = checkMeasureupJson(simulated, { enforceStrictGates: true });
+        const simErr = checkMeasureupJson(simulated, { enforceStrictGates });
         if (simErr) return simErr;
       }
     } catch {
       // Fall through to deterministic fragment inspection
     }
   }
+
+  if (!enforceStrictGates) return null;
 
   // Fragment inspection for paranoid / gatekeeper Edit & MultiEdit calls.
   if (/"status"\s*:\s*"winner"/i.test(text)) {
@@ -525,7 +562,7 @@ function check(tool, input, level, env = process.env) {
   }
 
   const text = String(payload(tool, input) || '');
-  const rawPath = String((input && (input.file_path || input.notebook_path)) || '');
+  const rawPath = extractFilePath(input);
   const normPath = normalizePosix(rawPath);
   const baseName = normPath ? path.posix.basename(normPath) : '';
   const where = tool === 'Bash' ? 'this command' : rawPath || 'this file';
