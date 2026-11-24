@@ -4,10 +4,12 @@
 //   - Unified root: $CREW_CONFIG_DIR (process.env.CREW_CONFIG_DIR || ~/.config/crew)
 //   - Tier 1 (Agent-Local): 4 bounded buckets under memory/agents/measureup/
 //       preferences.jsonl (<= 32), insights.jsonl (<= 64), learned-skills/<slug>.md (<= 16), dead-ends.jsonl (<= 64)
-//   - Tier 2 (Team Shared & Enclave Isolation):
+//   - Tier 2 (Team Shared & Hard Compliance Compartment Wall):
 //       commercial -> memory/teams/<team-slug>/{canon-truth.json, causal-graph.jsonl}, memory/grpo-signals.jsonl
 //       regulated  -> enclaves/<enclave-id>/{memory/agents/measureup/, team-memory/, grpo-signals.jsonl}
-//   - Unified < 4096B LF-only JSONL record envelopes, 0o700 dirs, 0o600 files, strict path containment.
+//   - Tier 3 (Self-Improvement & Safety Gates):
+//       Anti-Memory-Poisoning Gate (Memory Write Authority), Training-Free GRPO passive scorer,
+//       Deviation-Driven Turn Injector (<= 1,500-2,500 tok), and Human Memory Inspector (inspect|pin|edit|forget|reset).
 // Zero external dependencies (Node >=18 built-ins + ./lib, ./ledger).
 
 const fs = require('fs');
@@ -41,6 +43,15 @@ const MAX_JSONL_BYTES = 4095; // Strictly < 4096 UTF-8 bytes including trailing 
 const PREFERENCE_PRUNE_CONFIDENCE = 0.15;
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 const VALID_TRUST_TIERS = new Set(['verified', 'observed', 'inferred', 'quarantined', 'untrusted']);
+
+const PROTECTED_AUTHORITY_BUCKETS = new Set(['preferences', 'learned-skills']);
+const UNTRUSTED_PROVENANCES = new Set([
+  'untrusted_external_human_data',
+  'untrusted_event_data',
+  'untrusted_cross_effort_data',
+]);
+const UNTRUSTED_PAYLOAD_RE =
+  /<untrusted_external_human_data\b|<untrusted_event_data\b|<untrusted_cross_effort_data\b|untrusted_data\s*=\s*["']true["']|"trustTier"\s*:\s*"untrusted"/i;
 
 let idNonce = 0;
 
@@ -76,6 +87,16 @@ function normalizeEnclave(enclave = 'commercial') {
   return raw;
 }
 
+function validateBucket(bucket) {
+  const normalized = String(bucket || '').trim().toLowerCase();
+  if (!MEMORY_BUCKETS.includes(normalized)) {
+    throw new Error(
+      `Invalid memory bucket "${bucket}". Expected one of: ${MEMORY_BUCKETS.join(', ')}`
+    );
+  }
+  return normalized;
+}
+
 function validateSlug(value, label = 'slug') {
   if (typeof value !== 'string' || !SLUG_RE.test(value) || value.includes('..')) {
     throw new Error(
@@ -84,6 +105,156 @@ function validateSlug(value, label = 'slug') {
   }
   return value;
 }
+
+function collectRawPayloadText(value, parts = []) {
+  if (value === null || value === undefined) return parts.join('\n');
+  if (typeof value === 'string') {
+    if (value) parts.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) collectRawPayloadText(item, parts);
+  } else if (typeof value === 'object') {
+    for (const v of Object.values(value)) collectRawPayloadText(v, parts);
+  }
+  return parts.join('\n');
+}
+
+function makeCodedError(code, reason) {
+  const err = new Error(`${code}: ${reason}`);
+  err.code = code;
+  return err;
+}
+
+// --- Tier 2 Hard Compliance Compartment Wall & Tier 3 Anti-Memory-Poisoning Gate ---
+
+// Fail-closed boundary isolating regulated CMMC/FinSec/HIPAA compartments from commercial/global/peer enclaves.
+function assertCompartmentBoundary({
+  sourceEnclave = 'commercial',
+  targetEnclave = 'commercial',
+  operation = 'access',
+  sourceEnclaveId = '',
+  targetEnclaveId = '',
+} = {}) {
+  const src = String(sourceEnclave || 'commercial').trim().toLowerCase();
+  const dst = String(targetEnclave || 'commercial').trim().toLowerCase();
+  const op = sanitizeText(String(operation || 'access'), 48) || 'access';
+  const srcRegulated = REGULATED_ENCLAVES.has(src) || src.startsWith('regulated:');
+
+  if (srcRegulated && dst !== src) {
+    return {
+      allowed: false,
+      code: 'COMPARTMENT_WALL_BLOCKED',
+      sourceEnclave: src,
+      targetEnclave: dst,
+      operation: op,
+      reason: `Hard Compliance Compartment Wall blocked ${op}: regulated compartment "${src}" cannot cross into "${dst || 'unspecified'}"`,
+    };
+  }
+
+  if (
+    srcRegulated &&
+    src === dst &&
+    sourceEnclaveId &&
+    targetEnclaveId &&
+    String(sourceEnclaveId) !== String(targetEnclaveId)
+  ) {
+    return {
+      allowed: false,
+      code: 'COMPARTMENT_WALL_BLOCKED',
+      sourceEnclave: src,
+      targetEnclave: dst,
+      operation: op,
+      reason: `Hard Compliance Compartment Wall blocked ${op}: regulated enclave "${sourceEnclaveId}" cannot cross into "${targetEnclaveId}"`,
+    };
+  }
+
+  return {
+    allowed: true,
+    code: 'OK',
+    sourceEnclave: src,
+    targetEnclave: dst,
+    operation: op,
+    reason: null,
+  };
+}
+
+function enforceCompartmentIfSpecified(opts = {}, operation = 'access', explicitSource = null) {
+  const sourceEnclave =
+    explicitSource !== null && explicitSource !== undefined
+      ? explicitSource
+      : opts.sourceEnclave;
+  if (!sourceEnclave) return;
+  const check = assertCompartmentBoundary({
+    sourceEnclave,
+    targetEnclave: opts.enclave || 'commercial',
+    operation,
+    sourceEnclaveId: opts.sourceEnclaveId || '',
+    targetEnclaveId: opts.enclaveId || '',
+  });
+  if (!check.allowed) {
+    throw makeCodedError(check.code, check.reason);
+  }
+}
+
+// Anti-Memory-Poisoning Gate (Memory Write Authority): hard-blocks untrusted payloads mutating preferences or learned-skills.
+function assertMemoryWriteAuthority({
+  bucket = '',
+  payloadText = '',
+  provenance = '',
+  trustTier = 'verified',
+  untrusted = false,
+} = {}) {
+  const normalizedBucket = String(bucket || '').trim().toLowerCase();
+  const normalizedTrust = String(trustTier || 'verified').trim().toLowerCase();
+  const normalizedProv = String(provenance || '').trim().toLowerCase();
+  const text = String(payloadText == null ? '' : payloadText);
+
+  if (PROTECTED_AUTHORITY_BUCKETS.has(normalizedBucket)) {
+    const reasons = [];
+    if (untrusted === true) {
+      reasons.push('untrusted=true flag set');
+    }
+    if (normalizedTrust === 'untrusted') {
+      reasons.push('trustTier="untrusted"');
+    }
+    if (UNTRUSTED_PROVENANCES.has(normalizedProv)) {
+      reasons.push(`provenance="${normalizedProv}"`);
+    }
+    if (UNTRUSTED_PAYLOAD_RE.test(text)) {
+      reasons.push('payload contains untrusted external/event/cross-effort envelope markers');
+    }
+    if (reasons.length > 0) {
+      return {
+        allowed: false,
+        code: 'MEMORY_POISONING_BLOCKED',
+        bucket: normalizedBucket,
+        reason: `Anti-Memory-Poisoning Gate blocked write to "${normalizedBucket}": ${reasons.join('; ')}`,
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    code: 'OK',
+    bucket: normalizedBucket,
+    reason: null,
+  };
+}
+
+function enforceWriteAuthority(bucket, rawObj, opts = {}) {
+  const payloadText = collectRawPayloadText(rawObj);
+  const auth = assertMemoryWriteAuthority({
+    bucket,
+    payloadText,
+    provenance: (rawObj && rawObj.provenance) || opts.provenance || '',
+    trustTier: (rawObj && rawObj.trustTier) || opts.trustTier || 'verified',
+    untrusted: Boolean((rawObj && rawObj.untrusted === true) || opts.untrusted === true),
+  });
+  if (!auth.allowed) {
+    throw makeCodedError(auth.code, auth.reason);
+  }
+}
+
+// --- Path Containment & Unified $CREW_CONFIG_DIR Resolution ---
 
 function realpathDeepest(targetPath) {
   const abs = path.resolve(targetPath);
@@ -237,6 +408,8 @@ function resolveMemoryPaths({
   };
 }
 
+// --- Unified Record Envelopes & < 4096B LF-Only JSONL Serialization ---
+
 function generateRecordId(bucket) {
   const prefixMap = {
     preferences: 'pref',
@@ -385,6 +558,12 @@ function buildMemoryEnvelope(fields = {}) {
       }
       envelope.signals = cleanSignals;
     }
+    if (!envelope.summary) {
+      envelope.summary = sanitizeText(
+        `GRPO passive update${envelope.memoryId ? ` for ${envelope.memoryId}` : ''} (delta=${envelope.delta ?? 0})`,
+        480
+      );
+    }
   }
 
   return envelope;
@@ -415,7 +594,6 @@ function serializeJsonlLine(record) {
     throw new Error('serializeJsonlLine requires a JSON object record');
   }
   const clone = deepSanitizeValue(record, 600);
-  // Preserve valid 16-hex failureHash verbatim without re-truncating.
   if (typeof record.failureHash === 'string' && /^[a-f0-9]{16}$/.test(record.failureHash)) {
     clone.failureHash = record.failureHash;
   }
@@ -467,7 +645,6 @@ function serializeJsonlLine(record) {
       `Serialized JSONL line (${Buffer.byteLength(line, 'utf8')} bytes) exceeds strict < 4096B cap`
     );
   }
-  // Check censorship against serialized content (excluding pure hex failureHash to prevent accidental Luhn collisions).
   const checkStr = clone.failureHash
     ? line.replace(`"failureHash":"${clone.failureHash}"`, '"failureHash":"[hash]"')
     : line;
@@ -546,12 +723,17 @@ function applyPreferenceDecay(prefs = [], nowMs = Date.now()) {
 }
 
 function readPreferences(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'readPreferences');
   const paths = resolveMemoryPaths(opts);
   const raw = readJsonlRecords(paths.preferencesFile);
   return opts.skipDecay === true ? raw : applyPreferenceDecay(raw, opts.nowMs);
 }
 
 function upsertPreference(pref = {}, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'upsertPreference', pref && pref.sourceEnclave);
+  // Enforce Anti-Memory-Poisoning Gate BEFORE sanitizing or touching disk.
+  enforceWriteAuthority('preferences', pref, opts);
+
   const paths = resolveMemoryPaths(opts);
   const existing = applyPreferenceDecay(readJsonlRecords(paths.preferencesFile), opts.nowMs);
   const rawKey = sanitizeText(String(pref.key || pref.id || ''), 64);
@@ -581,7 +763,6 @@ function upsertPreference(pref = {}, opts = {}) {
     existing.push(record);
   }
 
-  // Enforce BUCKET_CAPS.preferences (<= 32): preserve pinned, newest updated, highest confidence/grpoScore.
   let bounded = existing;
   if (bounded.length > BUCKET_CAPS.preferences) {
     bounded = bounded
@@ -604,6 +785,7 @@ function upsertPreference(pref = {}, opts = {}) {
 // --- Tier 1: Insights (HYPERAGENT causal tuples with supersedes retirement, <= 64 cap) ---
 
 function readInsights(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'readInsights');
   const paths = resolveMemoryPaths(opts);
   const all = readJsonlRecords(paths.insightsFile);
   if (opts.activeOnly === true) {
@@ -613,6 +795,7 @@ function readInsights(opts = {}) {
 }
 
 function recordInsight(insight = {}, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'recordInsight', insight && insight.sourceEnclave);
   const paths = resolveMemoryPaths(opts);
   const existing = readJsonlRecords(paths.insightsFile);
   const nowIso = new Date().toISOString();
@@ -631,7 +814,6 @@ function recordInsight(insight = {}, opts = {}) {
     lastConfirmedIso: insight.lastConfirmedIso || nowIso,
   });
 
-  // Mark superseded predecessor so stale lore stops consuming turn injection budget.
   if (record.supersedes) {
     for (let i = 0; i < existing.length; i++) {
       if (existing[i].id === record.supersedes && existing[i].id !== record.id) {
@@ -773,6 +955,7 @@ function parseLearnedSkillMarkdown(rawText, fallbackSlug) {
 }
 
 function readLearnedSkills(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'readLearnedSkills');
   const paths = resolveMemoryPaths(opts);
   if (!fs.existsSync(paths.learnedSkillsDir)) return [];
   const out = [];
@@ -801,11 +984,14 @@ function readLearnedSkills(opts = {}) {
 }
 
 function writeLearnedSkill(skill = {}, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'writeLearnedSkill', skill && skill.sourceEnclave);
+  // Enforce Anti-Memory-Poisoning Gate BEFORE sanitizing or touching disk.
+  enforceWriteAuthority('learned-skills', skill, opts);
+
   const paths = resolveMemoryPaths(opts);
   const rawSlug = String(skill.slug || '').trim();
   const slug = validateSlug(rawSlug, 'learned-skill slug');
 
-  // Strictly reject sensitive tokens (secrets, URLs, IPs, emails, PII, CUI/PHI/PAN, local paths).
   const rawChecks = [
     ['title', skill.title],
     ['summary', skill.summary],
@@ -828,7 +1014,6 @@ function writeLearnedSkill(skill = {}, opts = {}) {
   const existingSkills = readLearnedSkills(opts);
   const existing = existingSkills.find((s) => s.slug === slug) || null;
 
-  // Enforce <= 16 learned-skills cap when creating a new file.
   if (!existing && existingSkills.length >= BUCKET_CAPS['learned-skills']) {
     const evictable = existingSkills
       .filter((s) => !s.pinned)
@@ -893,11 +1078,13 @@ function writeLearnedSkill(skill = {}, opts = {}) {
 // --- Tier 1: Dead Ends (INV-15 cross-session failure memory, <= 64 cap) ---
 
 function readDeadEnds(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'readDeadEnds');
   const paths = resolveMemoryPaths(opts);
   return readJsonlRecords(paths.deadEndsFile);
 }
 
 function recordDeadEnd(deadEnd = {}, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'recordDeadEnd', deadEnd && deadEnd.sourceEnclave);
   const paths = resolveMemoryPaths(opts);
   const existing = readJsonlRecords(paths.deadEndsFile);
   const nowIso = new Date().toISOString();
@@ -959,6 +1146,7 @@ function recordDeadEnd(deadEnd = {}, opts = {}) {
 // --- Tier 2: Team Shared Memory (canon-truth.json & causal-graph.jsonl) ---
 
 function readTeamCanonTruth(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'readTeamCanonTruth');
   const paths = resolveMemoryPaths(opts);
   if (!fs.existsSync(paths.canonTruthFile)) return null;
   try {
@@ -970,6 +1158,7 @@ function readTeamCanonTruth(opts = {}) {
 }
 
 function writeTeamCanonTruth(patch = {}, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'writeTeamCanonTruth', patch && patch.sourceEnclave);
   const paths = resolveMemoryPaths(opts);
   const existing = readTeamCanonTruth(opts) || {
     schemaVersion: 1,
@@ -1000,11 +1189,13 @@ function writeTeamCanonTruth(patch = {}, opts = {}) {
 }
 
 function readCausalGraph(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'readCausalGraph');
   const paths = resolveMemoryPaths(opts);
   return readJsonlRecords(paths.causalGraphFile);
 }
 
 function appendCausalLink(link = {}, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'appendCausalLink', link && link.sourceEnclave);
   const paths = resolveMemoryPaths(opts);
   const record = buildMemoryEnvelope({
     ...link,
@@ -1013,6 +1204,636 @@ function appendCausalLink(link = {}, opts = {}) {
     classification: paths.enclave,
   });
   return appendJsonlRecord(paths.causalGraphFile, record);
+}
+
+// --- Tier 3: Training-Free GRPO Passive Scoring ---
+
+// Deterministic passive utility update from objective reality signals.
+function scoreMemoryGRPO(entry = {}, signals = {}) {
+  const base = entry && typeof entry === 'object' ? entry : {};
+  const sig = signals && typeof signals === 'object' ? signals : {};
+  let delta = 0;
+
+  if (typeof sig.vvAccepted === 'boolean') {
+    delta += sig.vvAccepted ? 1.0 : -0.5;
+  } else if (typeof sig.vvAccepted === 'number' && Number.isFinite(sig.vvAccepted)) {
+    delta += sig.vvAccepted >= 0
+      ? clamp(sig.vvAccepted * 0.5, 0, 2.0)
+      : clamp(sig.vvAccepted * 0.5, -1.5, 0);
+  }
+
+  if (typeof sig.userEditDistance === 'number' && Number.isFinite(sig.userEditDistance) && sig.userEditDistance >= 0) {
+    if (sig.userEditDistance === 0) {
+      delta += 0.25;
+    } else {
+      const penalty =
+        sig.userEditDistance <= 1
+          ? sig.userEditDistance * 1.5
+          : Math.log1p(sig.userEditDistance) * 0.25;
+      delta -= Math.min(1.5, penalty);
+    }
+  }
+
+  if (typeof sig.prismRiskDelta === 'number' && Number.isFinite(sig.prismRiskDelta)) {
+    delta += clamp(sig.prismRiskDelta, -2.0, 2.0);
+  }
+
+  if (typeof sig.edgeLordBreachSurvival === 'boolean') {
+    delta += sig.edgeLordBreachSurvival ? 0.75 : -1.5;
+  } else if (typeof sig.edgeLordBreachSurvival === 'number' && Number.isFinite(sig.edgeLordBreachSurvival)) {
+    const rate = clamp(sig.edgeLordBreachSurvival, 0, 1);
+    delta += rate >= 1 ? 0.75 : -(1 - rate) * 2.0;
+  }
+
+  if (typeof sig.deployRollback === 'boolean') {
+    if (sig.deployRollback) delta -= 2.0;
+  } else if (typeof sig.deployRollback === 'number' && Number.isFinite(sig.deployRollback) && sig.deployRollback > 0) {
+    delta -= Math.min(3.0, sig.deployRollback * 2.0);
+  }
+
+  if (typeof sig.ticketReopen === 'boolean') {
+    if (sig.ticketReopen) delta -= 1.25;
+  } else if (typeof sig.ticketReopen === 'number' && Number.isFinite(sig.ticketReopen) && sig.ticketReopen > 0) {
+    delta -= Math.min(2.5, sig.ticketReopen * 1.25);
+  }
+
+  if (typeof sig.conversionLift === 'number' && Number.isFinite(sig.conversionLift)) {
+    const scaled =
+      Math.abs(sig.conversionLift) <= 1
+        ? sig.conversionLift * 2.0
+        : (sig.conversionLift / 100) * 2.0;
+    delta += clamp(scaled, -1.5, 1.5);
+  }
+
+  if (typeof sig.marginDelta === 'number' && Number.isFinite(sig.marginDelta)) {
+    const scaled =
+      Math.abs(sig.marginDelta) <= 1
+        ? sig.marginDelta * 4.0
+        : sig.marginDelta * 0.1;
+    delta += clamp(scaled, -2.0, 2.0);
+  }
+
+  delta = roundTo(delta, 4);
+  const prevScore = Number.isFinite(Number(base.grpoScore)) ? Number(base.grpoScore) : 0;
+  const nextScore = roundTo(clamp(prevScore + delta, -5.0, 10.0), 4);
+  const prevConfidence = Number.isFinite(Number(base.confidence)) ? Number(base.confidence) : 0.75;
+  const nextConfidence = roundTo(clamp(prevConfidence + delta * 0.05, 0.05, 1.0), 4);
+
+  return Object.assign({}, base, {
+    grpoScore: nextScore,
+    confidence: nextConfidence,
+    grpoDelta: delta,
+    lastConfirmedIso: new Date().toISOString(),
+  });
+}
+
+function readGrpoSignals(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'readGrpoSignals');
+  const paths = resolveMemoryPaths(opts);
+  return readJsonlRecords(paths.grpoSignalsFile);
+}
+
+// Writes sanitized < 4096B LF-only passive outcome signal strictly inside active commercial or regulated compartment.
+function recordGrpoSignal(signal = {}, opts = {}) {
+  const sig = signal && typeof signal === 'object' ? signal : {};
+  enforceCompartmentIfSpecified(opts, 'recordGrpoSignal', sig.sourceEnclave);
+  const paths = resolveMemoryPaths(opts);
+
+  const scored = sig.signals ? scoreMemoryGRPO(sig, sig.signals) : null;
+  const record = buildMemoryEnvelope({
+    ...sig,
+    bucket: 'grpo-signals',
+    scope: paths.enclave,
+    classification: paths.enclave,
+    grpoScore: scored ? scored.grpoScore : sig.grpoScore,
+    confidence: scored ? scored.confidence : sig.confidence,
+    delta: scored ? scored.grpoDelta : sig.delta,
+  });
+
+  return appendJsonlRecord(paths.grpoSignalsFile, record);
+}
+
+// --- Tier 3: Deviation-Driven Turn Injection (<= 1,500-2,500 tokens/turn) ---
+
+function tokenizeTerms(input) {
+  const str = String(input || '').toLowerCase();
+  return str
+    .split(/[^a-z0-9_-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+}
+
+function formatCandidateLine(kind, item) {
+  if (kind === 'dead-ends') {
+    const rule = item.avoidanceRule ? ` | avoid: ${item.avoidanceRule}` : '';
+    const cause = item.rootCause ? ` | cause: ${item.rootCause}` : '';
+    return sanitizeText(
+      `- [dead-end:${item.id} x${item.occurrences || 1} dom=${item.domain || 'general'}] ${item.signature || item.summary}${cause}${rule}`,
+      260
+    );
+  }
+  if (kind === 'insights') {
+    return sanitizeText(
+      `- [insight:${item.id} dom=${item.domain || 'general'} grpo=${item.grpoScore ?? 0}] ${item.summary || `${item.context} -> ${item.action} -> ${item.verifiedOutcome}`}`,
+      260
+    );
+  }
+  if (kind === 'preferences') {
+    const pinTag = item.pinned ? ' pinned' : '';
+    return sanitizeText(
+      `- [pref:${item.id}${pinTag} conf=${item.confidence ?? 0.85}] ${item.key}: ${item.value || item.summary}`,
+      220
+    );
+  }
+  if (kind === 'learned-skills') {
+    return sanitizeText(
+      `- [skill:${item.slug || item.id} grpo=${item.grpoScore ?? 0}] ${item.summary}`,
+      220
+    );
+  }
+  if (kind === 'canon-truth') {
+    return sanitizeText(`- [canon-truth] ${item.summary}`, 240);
+  }
+  return sanitizeText(`- [${kind}:${item.id || 'mem'}] ${item.summary || ''}`, 240);
+}
+
+function selectMemoriesForTurn(query = {}, opts = {}) {
+  const q = query && typeof query === 'object' ? query : {};
+  const o = opts && typeof opts === 'object' ? opts : {};
+
+  // Fail-closed Hard Compliance Compartment Wall check before reading any compartment.
+  enforceCompartmentIfSpecified(
+    o,
+    'selectMemoriesForTurn',
+    q.sourceEnclave !== undefined ? q.sourceEnclave : o.sourceEnclave
+  );
+
+  const paths = resolveMemoryPaths(o);
+  const rawMax =
+    o.maxTokens !== undefined
+      ? Number(o.maxTokens)
+      : q.maxTokens !== undefined
+        ? Number(q.maxTokens)
+        : DEFAULT_INJECTION_TOKEN_BUDGET;
+  const budget = clamp(
+    Number.isFinite(rawMax) ? Math.floor(rawMax) : DEFAULT_INJECTION_TOKEN_BUDGET,
+    MIN_INJECTION_TOKEN_BUDGET,
+    MAX_INJECTION_TOKEN_BUDGET
+  );
+
+  const qDomain = String(q.domain || '').trim().toLowerCase();
+  const qBoundary = String(q.boundary || '').trim().toLowerCase();
+  const qSig = String(q.failureSignature || '').trim().toLowerCase();
+  const qFailureHash =
+    qDomain && qSig ? computeFailureHash(q.domain, q.failureSignature) : null;
+  const qTerms = new Set([
+    ...tokenizeTerms(q.domain),
+    ...tokenizeTerms(q.boundary),
+    ...tokenizeTerms(q.failureSignature),
+    ...tokenizeTerms(q.text),
+    ...(Array.isArray(q.tags) ? q.tags.flatMap((t) => tokenizeTerms(t)) : []),
+  ]);
+
+  const deadEnds = readDeadEnds(o);
+  const activeInsights = readInsights({ ...o, activeOnly: true });
+  const prefs = readPreferences(o);
+  const skills = readLearnedSkills(o);
+  const canonTruth = readTeamCanonTruth(o);
+
+  const candidates = [];
+
+  function pushCandidate(kind, item, baseBoost) {
+    const searchable = [
+      item.domain,
+      item.signature,
+      item.rootCause,
+      item.avoidanceRule,
+      item.context,
+      item.hypothesis,
+      item.action,
+      item.verifiedOutcome,
+      item.key,
+      item.value,
+      item.slug,
+      item.summary,
+      ...(Array.isArray(item.tags) ? item.tags : []),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+
+    let score = baseBoost;
+    if (kind === 'dead-ends' && qFailureHash && item.failureHash === qFailureHash) {
+      score += 120;
+    }
+    if (qSig && searchable.includes(qSig)) {
+      score += kind === 'dead-ends' ? 50 : 25;
+    }
+    if (qDomain) {
+      if (String(item.domain || '').trim().toLowerCase() === qDomain) {
+        score += 30;
+      } else if (searchable.includes(qDomain)) {
+        score += 15;
+      }
+    }
+    if (qBoundary && searchable.includes(qBoundary)) {
+      score += 20;
+    }
+    for (const term of qTerms) {
+      if (searchable.includes(term)) score += 6;
+    }
+
+    if (item.pinned === true) score += 12;
+    score += (Number(item.grpoScore) || 0) * 1.5;
+    score += (Number(item.confidence) || 0.5) * 5;
+    if (kind === 'dead-ends') {
+      score += Math.min(10, (Number(item.occurrences) || 1) * 2);
+    }
+
+    candidates.push({
+      id: item.id || item.slug || `${kind}-${candidates.length}`,
+      kind,
+      score: roundTo(score, 4),
+      grpoScore: Number(item.grpoScore) || 0,
+      confidence: Number(item.confidence) || 0.5,
+      lastConfirmedIso: String(item.lastConfirmedIso || item.createdAtIso || ''),
+      line: formatCandidateLine(kind, item),
+    });
+  }
+
+  for (const d of deadEnds) pushCandidate('dead-ends', d, 10);
+  for (const ins of activeInsights) pushCandidate('insights', ins, 8);
+  for (const p of prefs) pushCandidate('preferences', p, p.pinned ? 9 : 4);
+  for (const sk of skills) pushCandidate('learned-skills', sk, 6);
+
+  if (canonTruth) {
+    const truthBits = [];
+    if (Array.isArray(canonTruth.kpiTaxonomy) && canonTruth.kpiTaxonomy.length > 0) {
+      truthBits.push(`KPIs=${canonTruth.kpiTaxonomy.slice(0, 6).join(',')}`);
+    }
+    if (canonTruth.marginFloors && Object.keys(canonTruth.marginFloors).length > 0) {
+      const floors = Object.entries(canonTruth.marginFloors)
+        .slice(0, 4)
+        .map(([k, v]) => `${k}:${v}%`)
+        .join(',');
+      truthBits.push(`marginFloors=${floors}`);
+    }
+    if (Array.isArray(canonTruth.architecturalTruth) && canonTruth.architecturalTruth.length > 0) {
+      truthBits.push(`truth=${canonTruth.architecturalTruth.slice(0, 3).join('; ')}`);
+    }
+    if (truthBits.length > 0) {
+      pushCandidate(
+        'canon-truth',
+        {
+          id: `canon-truth-${paths.teamSlug}`,
+          summary: truthBits.join(' | '),
+          confidence: 1.0,
+          grpoScore: 1.0,
+          pinned: true,
+          lastConfirmedIso: canonTruth.updatedAtIso || '',
+        },
+        11
+      );
+    }
+  }
+
+  if (candidates.length === 0) {
+    return {
+      text: '',
+      estimatedTokens: 0,
+      selectedIds: [],
+      droppedCount: 0,
+      enclave: paths.enclave,
+      budget,
+    };
+  }
+
+  candidates.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.grpoScore !== a.grpoScore) return b.grpoScore - a.grpoScore;
+    if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+    if (b.lastConfirmedIso !== a.lastConfirmedIso) {
+      return b.lastConfirmedIso.localeCompare(a.lastConfirmedIso);
+    }
+    return String(a.id).localeCompare(String(b.id));
+  });
+
+  const header = `MeasureUp 3-Tier Memory [enclave=${paths.enclave} | budget<=${budget}tok]:`;
+  let assembled = header;
+  const selectedIds = [];
+  let droppedCount = 0;
+
+  for (const cand of candidates) {
+    const next = `${assembled}\n${cand.line}`;
+    if (estimateTokens(next) <= budget) {
+      assembled = next;
+      selectedIds.push(cand.id);
+    } else {
+      droppedCount += 1;
+    }
+  }
+
+  const finalText = selectedIds.length > 0 ? assembled : '';
+  return {
+    text: finalText,
+    estimatedTokens: estimateTokens(finalText),
+    selectedIds,
+    droppedCount,
+    enclave: paths.enclave,
+    budget,
+  };
+}
+
+// --- Tier 3: Transparent Human Memory Inspector (inspect | pin | edit | forget | reset) ---
+
+function inspectMemory(opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'inspectMemory');
+  const paths = resolveMemoryPaths(opts);
+  const prefs = readPreferences(opts);
+  const insights = readInsights(opts);
+  const activeInsights = insights.filter((i) => !i.supersededBy);
+  const skills = readLearnedSkills(opts);
+  const deadEnds = readDeadEnds(opts);
+  const causalLinks = readCausalGraph(opts);
+  const grpoSignals = readGrpoSignals(opts);
+  const canonTruth = readTeamCanonTruth(opts);
+
+  const pinnedCount =
+    prefs.filter((x) => x.pinned).length +
+    insights.filter((x) => x.pinned).length +
+    skills.filter((x) => x.pinned).length +
+    deadEnds.filter((x) => x.pinned).length;
+
+  const summaries = [
+    ...prefs.map((p) => `[preferences] ${p.id} (pinned=${Boolean(p.pinned)}, conf=${p.confidence}): ${p.summary}`),
+    ...insights.map(
+      (i) =>
+        `[insights] ${i.id} (${i.supersededBy ? `supersededBy=${i.supersededBy}` : 'active'}, grpo=${i.grpoScore}): ${i.summary}`
+    ),
+    ...skills.map((s) => `[learned-skills] ${s.slug} (id=${s.id}, pinned=${Boolean(s.pinned)}): ${s.summary}`),
+    ...deadEnds.map((d) => `[dead-ends] ${d.id} (x${d.occurrences}, hash=${d.failureHash}): ${d.summary}`),
+  ];
+
+  return {
+    crewConfigDir: paths.crewConfigDir,
+    enclave: paths.enclave,
+    enclaveId: paths.enclaveId,
+    isRegulated: paths.isRegulated,
+    teamSlug: paths.teamSlug,
+    counts: {
+      preferences: prefs.length,
+      insights: insights.length,
+      activeInsights: activeInsights.length,
+      'learned-skills': skills.length,
+      'dead-ends': deadEnds.length,
+      causalGraph: causalLinks.length,
+      grpoSignals: grpoSignals.length,
+    },
+    pinnedCount,
+    grpoSignalCount: grpoSignals.length,
+    hasCanonTruth: canonTruth !== null,
+    summaries,
+  };
+}
+
+function findBucketMatchIndex(records, bucket, id) {
+  const needle = String(id || '').trim();
+  if (!needle) return -1;
+  return records.findIndex((item) => {
+    if (item.id === needle) return true;
+    if (bucket === 'preferences' && item.key === needle) return true;
+    if (bucket === 'dead-ends' && item.failureHash === needle) return true;
+    return false;
+  });
+}
+
+function pinMemory(bucket, id, pinned = true, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'pinMemory');
+  const b = validateBucket(bucket);
+  const paths = resolveMemoryPaths(opts);
+  const pinFlag = Boolean(pinned);
+  const nowIso = new Date().toISOString();
+
+  if (b === 'learned-skills') {
+    const skills = readLearnedSkills(opts);
+    const found = skills.find((s) => s.id === id || s.slug === id);
+    if (!found) {
+      return { updated: false, bucket: b, id, reason: 'not_found' };
+    }
+    const updatedMeta = buildMemoryEnvelope({
+      ...found,
+      bucket: 'learned-skills',
+      scope: paths.enclave,
+      classification: paths.enclave,
+      pinned: pinFlag,
+      lastConfirmedIso: nowIso,
+    });
+    const filePath = canonicalizeContained(paths.learnedSkillsDir, `${found.slug}.md`);
+    writeAtomic(filePath, formatLearnedSkillMarkdown(updatedMeta, found.body), 0o600);
+    const record = Object.assign({}, updatedMeta, { body: found.body, filePath });
+    return { updated: true, bucket: b, id: record.id, pinned: pinFlag, record };
+  }
+
+  const fileMap = {
+    preferences: paths.preferencesFile,
+    insights: paths.insightsFile,
+    'dead-ends': paths.deadEndsFile,
+  };
+  const filePath = fileMap[b];
+  const records = readJsonlRecords(filePath);
+  const idx = findBucketMatchIndex(records, b, id);
+  if (idx < 0) {
+    return { updated: false, bucket: b, id, reason: 'not_found' };
+  }
+
+  const updated = buildMemoryEnvelope({
+    ...records[idx],
+    bucket: b,
+    scope: paths.enclave,
+    classification: paths.enclave,
+    pinned: pinFlag,
+    lastConfirmedIso: nowIso,
+  });
+  records[idx] = updated;
+  writeJsonlRecords(filePath, records);
+  return { updated: true, bucket: b, id: updated.id, pinned: pinFlag, record: updated };
+}
+
+function editMemory(bucket, id, patch, opts = {}) {
+  enforceCompartmentIfSpecified(
+    opts,
+    'editMemory',
+    patch && typeof patch === 'object' ? patch.sourceEnclave : undefined
+  );
+  const b = validateBucket(bucket);
+  const normalizedPatch =
+    typeof patch === 'string'
+      ? { summary: patch }
+      : patch && typeof patch === 'object'
+        ? patch
+        : {};
+
+  // Enforce Anti-Memory-Poisoning Gate BEFORE sanitizing or touching disk.
+  enforceWriteAuthority(b, normalizedPatch, opts);
+
+  const paths = resolveMemoryPaths(opts);
+  const nowIso = new Date().toISOString();
+
+  if (b === 'learned-skills') {
+    const skills = readLearnedSkills(opts);
+    const found = skills.find((s) => s.id === id || s.slug === id);
+    if (!found) {
+      return { updated: false, bucket: b, id, reason: 'not_found' };
+    }
+    const mergedSkill = Object.assign({}, found, normalizedPatch, {
+      slug: found.slug,
+      id: found.id,
+      lastConfirmedIso: nowIso,
+    });
+    const record = writeLearnedSkill(mergedSkill, opts);
+    return { updated: true, bucket: b, id: record.id, record };
+  }
+
+  const fileMap = {
+    preferences: paths.preferencesFile,
+    insights: paths.insightsFile,
+    'dead-ends': paths.deadEndsFile,
+  };
+  const filePath = fileMap[b];
+  const records = readJsonlRecords(filePath);
+  const idx = findBucketMatchIndex(records, b, id);
+  if (idx < 0) {
+    return { updated: false, bucket: b, id, reason: 'not_found' };
+  }
+
+  const updated = buildMemoryEnvelope({
+    ...records[idx],
+    ...normalizedPatch,
+    ...(b === 'preferences' &&
+    normalizedPatch.summary !== undefined &&
+    normalizedPatch.value === undefined
+      ? { value: normalizedPatch.summary }
+      : {}),
+    id: records[idx].id,
+    bucket: b,
+    scope: paths.enclave,
+    classification: paths.enclave,
+    createdAtIso: records[idx].createdAtIso,
+    lastConfirmedIso: nowIso,
+  });
+  records[idx] = updated;
+  writeJsonlRecords(filePath, records);
+  return { updated: true, bucket: b, id: updated.id, record: updated };
+}
+
+function forgetMemory(bucket, id, opts = {}) {
+  enforceCompartmentIfSpecified(opts, 'forgetMemory');
+  const b = validateBucket(bucket);
+  const paths = resolveMemoryPaths(opts);
+
+  if (b === 'learned-skills') {
+    const skills = readLearnedSkills(opts);
+    const found = skills.find((s) => s.id === id || s.slug === id);
+    if (!found) {
+      return { removed: false, bucket: b, id, reason: 'not_found' };
+    }
+    const targetPath = canonicalizeContained(paths.learnedSkillsDir, `${found.slug}.md`);
+    if (fs.existsSync(targetPath)) {
+      fs.unlinkSync(targetPath);
+    }
+    return { removed: true, bucket: b, id: found.id, slug: found.slug };
+  }
+
+  const fileMap = {
+    preferences: paths.preferencesFile,
+    insights: paths.insightsFile,
+    'dead-ends': paths.deadEndsFile,
+  };
+  const filePath = fileMap[b];
+  const records = readJsonlRecords(filePath);
+  const idx = findBucketMatchIndex(records, b, id);
+  if (idx < 0) {
+    return { removed: false, bucket: b, id, reason: 'not_found' };
+  }
+
+  const removedId = records[idx].id;
+  records.splice(idx, 1);
+  writeJsonlRecords(filePath, records);
+  return { removed: true, bucket: b, id: removedId };
+}
+
+function resetMemory(params = {}, opts = {}) {
+  const p = params && typeof params === 'object' ? params : {};
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const mergedOpts = {
+    env: p.env || o.env || process.env,
+    enclave: p.enclave !== undefined ? p.enclave : o.enclave || 'commercial',
+    enclaveId: p.enclaveId !== undefined ? p.enclaveId : o.enclaveId || '',
+    teamSlug: p.teamSlug !== undefined ? p.teamSlug : o.teamSlug || 'default',
+    sourceEnclave: p.sourceEnclave !== undefined ? p.sourceEnclave : o.sourceEnclave,
+    sourceEnclaveId: p.sourceEnclaveId !== undefined ? p.sourceEnclaveId : o.sourceEnclaveId,
+  };
+
+  enforceCompartmentIfSpecified(mergedOpts, 'resetMemory');
+
+  if (p.confirm !== true) {
+    return {
+      reset: false,
+      code: 'CONFIRM_REQUIRED',
+      reason: 'resetMemory requires confirm: true to prevent accidental memory wipes',
+    };
+  }
+
+  const paths = resolveMemoryPaths(mergedOpts);
+  const targetBuckets =
+    p.bucket && String(p.bucket).trim().toLowerCase() !== 'all'
+      ? [validateBucket(p.bucket)]
+      : MEMORY_BUCKETS.slice();
+
+  const clearedBuckets = [];
+  let removedEntries = 0;
+
+  for (const b of targetBuckets) {
+    if (b === 'learned-skills') {
+      if (fs.existsSync(paths.learnedSkillsDir)) {
+        const files = fs.readdirSync(paths.learnedSkillsDir);
+        for (const name of files) {
+          if (!name.endsWith('.md')) continue;
+          const slug = name.slice(0, -3);
+          if (!SLUG_RE.test(slug) || slug.includes('..')) continue;
+          const full = canonicalizeContained(paths.learnedSkillsDir, name);
+          const lst = fs.lstatSync(full);
+          if (!lst.isSymbolicLink() && lst.isFile()) {
+            fs.unlinkSync(full);
+            removedEntries += 1;
+          }
+        }
+      }
+      clearedBuckets.push(b);
+      continue;
+    }
+
+    const fileMap = {
+      preferences: paths.preferencesFile,
+      insights: paths.insightsFile,
+      'dead-ends': paths.deadEndsFile,
+    };
+    const filePath = fileMap[b];
+    const prevCount = readJsonlRecords(filePath).length;
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+    removedEntries += prevCount;
+    clearedBuckets.push(b);
+  }
+
+  return {
+    reset: true,
+    enclave: paths.enclave,
+    enclaveId: paths.enclaveId,
+    clearedBuckets,
+    removedEntries,
+  };
 }
 
 module.exports = {
@@ -1027,11 +1848,16 @@ module.exports = {
   MAX_JSONL_BYTES,
   PREFERENCE_PRUNE_CONFIDENCE,
   SLUG_RE,
+  PROTECTED_AUTHORITY_BUCKETS,
+  UNTRUSTED_PROVENANCES,
+  UNTRUSTED_PAYLOAD_RE,
   estimateTokens,
   validateSlug,
   canonicalizeContained,
   resolveCrewConfigDir,
   resolveMemoryPaths,
+  assertCompartmentBoundary,
+  assertMemoryWriteAuthority,
   computeFailureHash,
   buildMemoryEnvelope,
   serializeJsonlLine,
@@ -1048,4 +1874,13 @@ module.exports = {
   writeTeamCanonTruth,
   readCausalGraph,
   appendCausalLink,
+  scoreMemoryGRPO,
+  readGrpoSignals,
+  recordGrpoSignal,
+  selectMemoriesForTurn,
+  inspectMemory,
+  pinMemory,
+  editMemory,
+  forgetMemory,
+  resetMemory,
 };
