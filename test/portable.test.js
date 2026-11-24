@@ -309,6 +309,15 @@ test('AGENTS.md <= 110 lines, SKILL.md verbatim parity, shared pitch, README <pi
     agentsText.includes('Done · Waiting on You · Failed · Cost/Margin'),
     'AGENTS.md missing 4-Part Morning Metric Brief format'
   );
+  for (const candorToken of [
+    'Grounded Candor (Anti-Sycophancy)',
+    'no filler praise or validation openers',
+    'verifiable evidence',
+    '3 Gates',
+    'social pressure',
+  ]) {
+    assert.ok(agentsText.includes(candorToken), `AGENTS.md missing Grounded Candor clause: ${candorToken}`);
+  }
   assert.ok(memorySkill.includes('$CREW_CONFIG_DIR'), 'skills/measureup-memory/SKILL.md missing $CREW_CONFIG_DIR');
   assert.ok(memorySkill.includes('[CREW-SYNC'), 'skills/measureup-memory/SKILL.md missing [CREW-SYNC');
 });
