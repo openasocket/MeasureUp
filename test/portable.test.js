@@ -278,15 +278,37 @@ test('AGENTS.md <= 110 lines, SKILL.md verbatim parity, shared pitch, README <pi
     assert.ok(readme.includes(assetRef), `README.md must reference ${assetRef}`);
   }
 
-  // Canonical wire envelopes & unified $CREW_CONFIG_DIR documented in CREW_PROTOCOL.md & skills
+  // Canonical wire envelopes, local control-plane economics, 4-Part Morning Brief & $CREW_CONFIG_DIR docs
   const crewProto = readText('CREW_PROTOCOL.md');
+  const econSkill = readText('skills/measureup-economics/SKILL.md');
   const reportSkill = readText('skills/measureup-report/SKILL.md');
   const memorySkill = readText('skills/measureup-memory/SKILL.md');
 
-  for (const token of ['[CREW-PUSHBACK', '[CREW-SYNC', '[MEASUREUP-METRIC', '$CREW_CONFIG_DIR']) {
+  for (const token of [
+    '[CREW-PUSHBACK',
+    '[CREW-SYNC',
+    '[MEASUREUP-METRIC',
+    '[MEASUREUP-BRIEF',
+    'Done · Waiting on You · Failed · Cost/Margin',
+    '$CREW_CONFIG_DIR',
+  ]) {
     assert.ok(crewProto.includes(token), `CREW_PROTOCOL.md missing ${token}`);
     assert.ok(reportSkill.includes(token), `skills/measureup-report/SKILL.md missing ${token}`);
   }
+  for (const metricToken of [
+    'localControlPlaneTokens ($0.00)',
+    'estimatedHarnessTokensSaved',
+    'crossFamilyDefectCatchRate',
+    'INV-LLM-07',
+  ]) {
+    assert.ok(agentsText.includes(metricToken), `AGENTS.md missing ${metricToken}`);
+    assert.ok(econSkill.includes(metricToken), `skills/measureup-economics/SKILL.md missing ${metricToken}`);
+    assert.ok(reportSkill.includes(metricToken), `skills/measureup-report/SKILL.md missing ${metricToken}`);
+  }
+  assert.ok(
+    agentsText.includes('Done · Waiting on You · Failed · Cost/Margin'),
+    'AGENTS.md missing 4-Part Morning Metric Brief format'
+  );
   assert.ok(memorySkill.includes('$CREW_CONFIG_DIR'), 'skills/measureup-memory/SKILL.md missing $CREW_CONFIG_DIR');
   assert.ok(memorySkill.includes('[CREW-SYNC'), 'skills/measureup-memory/SKILL.md missing [CREW-SYNC');
 });

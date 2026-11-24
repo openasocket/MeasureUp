@@ -129,6 +129,7 @@ export default function registerMeasureupPi(host) {
         'economics',
         'compression',
         'bench',
+        'brief',
         'report',
         'crew',
         'share on',
@@ -187,7 +188,7 @@ export default function registerMeasureupPi(host) {
         return;
       }
       ctx?.ui?.notify?.(
-        'Usage: /measureup [lite|full|paranoid|off|persona dana|dave|northstar <text>|margin-floor <pct>|track|experiment|economics|compression|bench|report|crew|share on|off|memory inspect|pin|edit|forget|reset]',
+        'Usage: /measureup [lite|full|paranoid|off|persona dana|dave|northstar <text>|margin-floor <pct>|track|experiment|economics|compression|bench|brief|report|crew|share on|off|memory inspect|pin|edit|forget|reset]',
         'warning'
       );
     },

@@ -66,7 +66,14 @@
     "verifiedValueTotal": 42.5,
     "totalSpendUsd": 18.2,
     "vvPerDollar": 2.3352,
-    "vvPerMillionTokens": 12.8
+    "vvPerMillionTokens": 12.8,
+    "localControlPlaneTokens": 18400,
+    "estimatedHarnessTokensSaved": 14200,
+    "crossFamilyDefectCatchRate": 0.88,
+    "watchdogReslices": 0,
+    "reviewLoopRoundsMedian": 1.0,
+    "reviewLoopRoundsMax": 2,
+    "reviewLoopEscalations": 0
   },
   "crewBench": {
     "runsPerArm": 5,
@@ -76,7 +83,7 @@
     "tier1ExpressOverheadX": 1.22,
     "reworkMultiplier": 1.08,
     "wallClockSpeedupX": 1.85,
-    "storeDigestTokens": 157,
+    "storeDigestTokens": 180,
     "memoryRun1To5TokenDropPct": 24.5,
     "gateStatus": "PASS"
   },
