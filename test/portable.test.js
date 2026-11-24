@@ -1,0 +1,551 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const installer = require('../scripts/install-all');
+
+const ROOT = path.resolve(__dirname, '..');
+
+const SHARED_PITCH =
+  'Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.';
+
+function readJson(relPath) {
+  return JSON.parse(fs.readFileSync(path.join(ROOT, relPath), 'utf8'));
+}
+
+function readText(relPath) {
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+}
+
+function listFilesRecursive(dir, base = dir) {
+  if (!fs.existsSync(dir)) return [];
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(base, full);
+    if (entry.isDirectory()) {
+      results.push(`${rel}/`);
+      results.push(...listFilesRecursive(full, base));
+    } else {
+      results.push(rel);
+    }
+  }
+  return results.sort();
+}
+
+// ---------------------------------------------------------------------------
+// 1. Hooks file rules & exact 8-harness manifest hooks key parity
+// ---------------------------------------------------------------------------
+
+test('8-harness manifests: hooks/hooks.json absent, hooks/claude-hooks.json present & exact hooks key rules', () => {
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'hooks', 'hooks.json')),
+    false,
+    'hooks/hooks.json MUST NOT exist (prevents duplicate-hook harness errors)'
+  );
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'hooks', 'claude-hooks.json')),
+    true,
+    'hooks/claude-hooks.json MUST exist'
+  );
+
+  const claudeHooks = readJson('hooks/claude-hooks.json');
+  assert.ok(claudeHooks && typeof claudeHooks.hooks === 'object');
+  for (const eventName of ['SessionStart', 'SubagentStart', 'UserPromptSubmit', 'PreToolUse']) {
+    assert.ok(Array.isArray(claudeHooks.hooks[eventName]) && claudeHooks.hooks[eventName].length > 0, `missing ${eventName} hook`);
+  }
+
+  // Claude Code manifest MUST declare hooks: ["./hooks/claude-hooks.json"]
+  const claudePlugin = readJson('.claude-plugin/plugin.json');
+  assert.deepStrictEqual(claudePlugin.hooks, ['./hooks/claude-hooks.json']);
+
+  // OpenAI Codex manifest MUST declare hooks: "./hooks/claude-hooks.json"
+  const codexPlugin = readJson('.codex-plugin/plugin.json');
+  assert.equal(codexPlugin.hooks, './hooks/claude-hooks.json');
+
+  // Manifests that MUST NOT contain a hooks key
+  for (const rel of [
+    'plugin.json',
+    'skills/plugin.json',
+    '.github/plugin/plugin.json',
+    '.grok-plugin/marketplace.json',
+    'gemini-extension.json',
+    '.claude-plugin/marketplace.json',
+  ]) {
+    const manifest = readJson(rel);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(manifest, 'hooks'),
+      false,
+      `${rel} MUST NOT contain a "hooks" key`
+    );
+  }
+
+  // Harness-specific bindings
+  assert.equal(readJson('gemini-extension.json').contextFileName, 'AGENTS.md');
+  assert.equal(readJson('.grok-plugin/marketplace.json').plugins[0].source, './skills');
+
+  const pkg = readJson('package.json');
+  assert.equal(pkg.name, 'measureup');
+  assert.equal(pkg.dependencies, undefined, 'zero runtime dependencies required');
+  assert.equal(pkg.devDependencies, undefined, 'zero dev dependencies required');
+  assert.deepStrictEqual(pkg.pi && pkg.pi.extensions, ['./pi-extension/index.js']);
+  assert.equal(readJson('pi-extension/package.json').type, 'module');
+});
+
+// ---------------------------------------------------------------------------
+// 2. Complete SPEC.md Repository Layout & Binary/SVG Asset Integrity
+// ---------------------------------------------------------------------------
+
+test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored brand assets', () => {
+  const requiredFiles = [
+    'AGENTS.md',
+    'CREW_PROTOCOL.md',
+    'SPEC.md',
+    'README.md',
+    'LICENSE',
+    'package.json',
+    'plugin.json',
+    'gemini-extension.json',
+    'favicon.ico',
+    '.measureup.json',
+    '.claude-plugin/plugin.json',
+    '.claude-plugin/marketplace.json',
+    '.codex-plugin/plugin.json',
+    '.github/copilot-instructions.md',
+    '.github/plugin/plugin.json',
+    '.grok-plugin/marketplace.json',
+    '.opencode/plugins/measureup.mjs',
+    'pi-extension/package.json',
+    'pi-extension/index.js',
+    'agents/measureup.md',
+    'agents/measureup-auditor.md',
+    'skills/plugin.json',
+    'skills/measureup/SKILL.md',
+    'skills/measureup-track/SKILL.md',
+    'skills/measureup-experiment/SKILL.md',
+    'skills/measureup-economics/SKILL.md',
+    'skills/measureup-report/SKILL.md',
+    'skills/measureup-memory/SKILL.md',
+    'hooks/lib.js',
+    'hooks/ensemble.js',
+    'hooks/ledger.js',
+    'hooks/memory.js',
+    'hooks/guard.js',
+    'hooks/prompt.js',
+    'hooks/session-start.js',
+    'hooks/subagent-start.js',
+    'hooks/claude-hooks.json',
+    'scripts/build-assets.js',
+    'scripts/install-all.js',
+    'sparks/measureup-sparks.example.yaml',
+    'test/hooks.test.js',
+    'test/memory.test.js',
+    'test/portable.test.js',
+  ];
+
+  const svgAssets = [
+    'assets/logo.svg',
+    'assets/logo-dark.svg',
+    'assets/hero.svg',
+    'assets/hero-dark.svg',
+    'assets/dana.svg',
+    'assets/dana-dark.svg',
+    'assets/dave.svg',
+    'assets/dave-dark.svg',
+    'assets/badge.svg',
+    'assets/badge-dark.svg',
+    'assets/badge-dave.svg',
+    'assets/badge-dave-dark.svg',
+    'assets/seal.svg',
+    'assets/seal-dark.svg',
+    'assets/seal-dave.svg',
+    'assets/seal-dave-dark.svg',
+  ];
+
+  const pngAssets = [
+    'assets/logo.png',
+    'assets/logo-dark.png',
+    'assets/hero.png',
+    'assets/hero-dark.png',
+    'assets/dana.png',
+    'assets/dana-dark.png',
+    'assets/dave.png',
+    'assets/dave-dark.png',
+    'assets/badge.png',
+    'assets/badge-dark.png',
+    'assets/badge-dave.png',
+    'assets/badge-dave-dark.png',
+    'assets/seal.png',
+    'assets/seal-dark.png',
+    'assets/seal-dave.png',
+    'assets/seal-dave-dark.png',
+    'assets/icons/apple-touch-icon.png',
+    'assets/icons/favicon-16x16.png',
+    'assets/icons/favicon-32x32.png',
+    'assets/icons/favicon-48x48.png',
+    'assets/icons/icon-192.png',
+    'assets/icons/icon-512.png',
+    'assets/icons/icon-1024.png',
+    'assets/icons/dave-icon-512.png',
+  ];
+
+  const icoAssets = ['favicon.ico', 'assets/favicon.ico', 'assets/icons/dave-favicon.ico'];
+  const icnsAssets = ['assets/icons/measureup.icns'];
+
+  for (const rel of [...requiredFiles, ...svgAssets, ...pngAssets, ...icoAssets, ...icnsAssets]) {
+    assert.equal(fs.existsSync(path.join(ROOT, rel)), true, `missing required file: ${rel}`);
+  }
+
+  // Verify PNG magic signature \x89PNG\r\n\x1a\n
+  for (const rel of pngAssets) {
+    const buf = fs.readFileSync(path.join(ROOT, rel));
+    assert.equal(
+      buf.subarray(0, 8).toString('hex'),
+      '89504e470d0a1a0a',
+      `invalid PNG header in ${rel}`
+    );
+  }
+
+  // Verify ICO header 00 00 01 00
+  for (const rel of icoAssets) {
+    const buf = fs.readFileSync(path.join(ROOT, rel));
+    assert.equal(buf.readUInt16LE(0), 0, `invalid ICO reserved field in ${rel}`);
+    assert.equal(buf.readUInt16LE(2), 1, `invalid ICO type field in ${rel}`);
+  }
+
+  // Verify ICNS magic header 'icns'
+  for (const rel of icnsAssets) {
+    const buf = fs.readFileSync(path.join(ROOT, rel));
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'icns', `invalid ICNS magic header in ${rel}`);
+  }
+
+  // Verify SVGs start with <svg, contain zero <script tags, and zero external http(s) fetches
+  for (const rel of svgAssets) {
+    const raw = readText(rel).trim();
+    assert.ok(raw.startsWith('<svg'), `SVG must start with <svg: ${rel}`);
+    assert.ok(raw.endsWith('</svg>'), `SVG must end with </svg>: ${rel}`);
+    assert.equal(/<script\b/i.test(raw), false, `SVG must not contain <script>: ${rel}`);
+    // Strip standard W3C XML namespace URIs before asserting zero external http(s) fetches
+    const stripped = raw
+      .replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g, '')
+      .replace(/xmlns:xlink="http:\/\/www\.w3\.org\/1999\/xlink"/g, '');
+    assert.equal(/https?:\/\//i.test(stripped), false, `SVG must not contain external URL fetches: ${rel}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3. AGENTS.md Parity, Shared Pitch, README Showcase, Wire/Memory Docs & Hygiene
+// ---------------------------------------------------------------------------
+
+test('AGENTS.md <= 110 lines, SKILL.md verbatim parity, shared pitch, README <picture> & protocol docs', () => {
+  const agentsText = readText('AGENTS.md').replace(/\r\n/g, '\n').trim();
+  const agentsLines = agentsText.split('\n');
+  assert.ok(agentsLines.length <= 110, `AGENTS.md has ${agentsLines.length} lines (> 110 cap)`);
+
+  const coreSkillRaw = readText('skills/measureup/SKILL.md').replace(/\r\n/g, '\n');
+  const coreSkillBody = coreSkillRaw.replace(/^---[\s\S]*?---\s*/, '').trim();
+  assert.equal(coreSkillBody, agentsText, 'skills/measureup/SKILL.md body must match AGENTS.md verbatim');
+
+  // Shared pitch parity across all manifests and README.md
+  assert.equal(readJson('package.json').description, SHARED_PITCH);
+  assert.equal(readJson('plugin.json').description, SHARED_PITCH);
+  assert.equal(readJson('skills/plugin.json').description, SHARED_PITCH);
+  assert.equal(readJson('gemini-extension.json').description, SHARED_PITCH);
+  assert.equal(readJson('.claude-plugin/plugin.json').description, SHARED_PITCH);
+  assert.equal(readJson('.claude-plugin/marketplace.json').description, SHARED_PITCH);
+  assert.equal(readJson('.claude-plugin/marketplace.json').plugins[0].description, SHARED_PITCH);
+  assert.equal(readJson('.codex-plugin/plugin.json').description, SHARED_PITCH);
+  assert.equal(readJson('.github/plugin/plugin.json').description, SHARED_PITCH);
+  assert.equal(readJson('.grok-plugin/marketplace.json').plugins[0].description, SHARED_PITCH);
+
+  const readme = readText('README.md');
+  assert.ok(readme.includes(SHARED_PITCH), 'README.md must contain the exact shared pitch');
+  assert.ok(readme.includes('<picture>'), 'README.md must embed <picture> visual tags');
+  for (const assetRef of ['assets/logo-dark.png', 'assets/logo.png', 'assets/dana.png', 'assets/dave.png']) {
+    assert.ok(readme.includes(assetRef), `README.md must reference ${assetRef}`);
+  }
+
+  // Canonical wire envelopes & unified $CREW_CONFIG_DIR documented in CREW_PROTOCOL.md & skills
+  const crewProto = readText('CREW_PROTOCOL.md');
+  const reportSkill = readText('skills/measureup-report/SKILL.md');
+  const memorySkill = readText('skills/measureup-memory/SKILL.md');
+
+  for (const token of ['[CREW-PUSHBACK', '[CREW-SYNC', '[MEASUREUP-METRIC', '$CREW_CONFIG_DIR']) {
+    assert.ok(crewProto.includes(token), `CREW_PROTOCOL.md missing ${token}`);
+    assert.ok(reportSkill.includes(token), `skills/measureup-report/SKILL.md missing ${token}`);
+  }
+  assert.ok(memorySkill.includes('$CREW_CONFIG_DIR'), 'skills/measureup-memory/SKILL.md missing $CREW_CONFIG_DIR');
+  assert.ok(memorySkill.includes('[CREW-SYNC'), 'skills/measureup-memory/SKILL.md missing [CREW-SYNC');
+});
+
+test('Forbidden internal/legacy terms & zero local home/workspace paths across tracked files', () => {
+  // Forbidden internal/legacy terms in docs, agents, and skills
+  const forbiddenTerms = [
+    'CLAUDE_' + 'PLUGIN_ROOT',
+    'hook' + 'SpecificOutput',
+    'Crew ' + 'Cue',
+  ];
+  const docAndSkillFiles = [
+    'AGENTS.md',
+    'README.md',
+    'CREW_PROTOCOL.md',
+    'SPEC.md',
+    'agents/measureup.md',
+    'agents/measureup-auditor.md',
+    'skills/measureup/SKILL.md',
+    'skills/measureup-track/SKILL.md',
+    'skills/measureup-experiment/SKILL.md',
+    'skills/measureup-economics/SKILL.md',
+    'skills/measureup-report/SKILL.md',
+    'skills/measureup-memory/SKILL.md',
+  ];
+  for (const rel of docAndSkillFiles) {
+    const content = readText(rel);
+    for (const term of forbiddenTerms) {
+      assert.equal(
+        content.includes(term),
+        false,
+        `Forbidden internal/legacy term "${term}" found in ${rel}`
+      );
+    }
+  }
+
+  // Zero local home/workspace paths across tracked Markdown, JSON, YAML, JS, MJS files
+  const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // Strict check (zero local home/workspace path patterns) on all product & test files
+  const strictLocalPathRe = new RegExp('/Us' + 'ers/|/ho' + 'me/|dev-' + 'shit', 'i');
+  // Concrete user-path check (blocks any real path, allowing only ellipsis placeholders in .maestro/playbooks/)
+  const concreteLocalPathRe = new RegExp('(?:/Us' + 'ers/|/ho' + 'me/)(?!\\.\\.\\.)[^\\s"\'`<>),]+|dev-' + 'shit', 'i');
+
+  for (const rel of tracked) {
+    if (!/\.(md|json|ya?ml|c?js|mjs)$/i.test(rel)) continue;
+    const text = readText(rel);
+    assert.equal(
+      concreteLocalPathRe.test(text),
+      false,
+      `Concrete local home/workspace path leaked in tracked file ${rel}`
+    );
+    if (!rel.startsWith('.maestro/playbooks/')) {
+      assert.equal(
+        strictLocalPathRe.test(text),
+        false,
+        `Local home/workspace path pattern leaked in tracked file ${rel}`
+      );
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. scripts/install-all.js Hardening (RT-GATE-10, Grok TOML, Cache Pruning, Dry-Run)
+// ---------------------------------------------------------------------------
+
+test('scripts/install-all.js: RT-GATE-10 buildSafeSpawnSpec, strict Grok TOML merge, cache pruning & dry-run', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-install-'));
+  try {
+    // 4a. buildSafeSpawnSpec: shell:false always, control-char & metacharacter rejection, .cmd shim verification
+    const normalSpec = installer.buildSafeSpawnSpec('/usr/bin/env', ['--version']);
+    assert.equal(normalSpec.ok, true);
+    assert.equal(normalSpec.shell, false);
+    assert.equal(normalSpec.command, '/usr/bin/env');
+    assert.deepStrictEqual(normalSpec.args, ['--version']);
+
+    // Control characters rejected in binary path and args
+    assert.equal(installer.buildSafeSpawnSpec('/usr/bin/git\nwhoami', ['status']).ok, false);
+    assert.equal(installer.buildSafeSpawnSpec('/usr/bin/git', ['status\r\nevil']).ok, false);
+    assert.equal(installer.buildSafeSpawnSpec('/usr/bin/git', ['arg\0null']).ok, false);
+
+    // Trailing dot/space and shell metacharacters rejected on .cmd shims
+    const shimDir = path.join(tmp, 'npm-bin');
+    const pkgBinDir = path.join(shimDir, 'node_modules', 'demo-cli', 'bin');
+    fs.mkdirSync(pkgBinDir, { recursive: true });
+    const realEntry = path.join(pkgBinDir, 'cli.js');
+    fs.writeFileSync(realEntry, 'console.log("ok");\n', 'utf8');
+
+    const validShim = path.join(shimDir, 'demo-cli.cmd');
+    fs.writeFileSync(
+      validShim,
+      '@ECHO off\r\n"%_prog%" "%dp0%\\node_modules\\demo-cli\\bin\\cli.js" %*\r\n',
+      'utf8'
+    );
+
+    assert.equal(installer.buildSafeSpawnSpec(`${validShim}.`, ['--help']).ok, false);
+    assert.equal(installer.buildSafeSpawnSpec(`${validShim} `, ['--help']).ok, false);
+    assert.equal(installer.buildSafeSpawnSpec(validShim, ['--flag&calc']).ok, false);
+    assert.equal(installer.buildSafeSpawnSpec(validShim, ['arg|sh']).ok, false);
+
+    // Unresolvable .cmd shim fails closed
+    const badShim = path.join(shimDir, 'opaque.cmd');
+    fs.writeFileSync(badShim, '@ECHO off\r\ncalc.exe %*\r\n', 'utf8');
+    const badSpec = installer.buildSafeSpawnSpec(badShim, ['--version']);
+    assert.equal(badSpec.ok, false);
+    assert.ok(badSpec.error.includes('RT-GATE-10'));
+
+    // Escaping .cmd shim (../ traversal) fails closed
+    const outsideJs = path.join(tmp, 'escaped.js');
+    fs.writeFileSync(outsideJs, 'console.log("escaped");\n', 'utf8');
+    const escapeShim = path.join(shimDir, 'escape.cmd');
+    fs.writeFileSync(escapeShim, '@ECHO off\r\nnode "%dp0%\\..\\escaped.js" %*\r\n', 'utf8');
+    assert.equal(installer.buildSafeSpawnSpec(escapeShim, []).ok, false);
+
+    // Valid synthetic npm .cmd shim resolves safely to process.execPath with shell: false
+    const resolvedSpec = installer.buildSafeSpawnSpec(validShim, ['plugin', 'install']);
+    assert.equal(resolvedSpec.ok, true);
+    assert.equal(resolvedSpec.shell, false);
+    assert.equal(resolvedSpec.resolvedFromShim, true);
+    assert.equal(resolvedSpec.command, process.execPath);
+    assert.equal(resolvedSpec.args[0], fs.realpathSync(realEntry));
+    assert.deepStrictEqual(resolvedSpec.args.slice(1), ['plugin', 'install']);
+
+    // 4b. mergeGrokEnabledPluginsToml: strict ^[a-z0-9-]+$, duplicate/multi-line collapse, sibling preservation
+    for (const badId of ['../evil', 'UPPERCASE', 'bad_id', 'a;rm -rf /', '-leading', 'trailing-', '']) {
+      assert.throws(() => installer.mergeGrokEnabledPluginsToml('', badId), /Invalid pluginId/);
+    }
+
+    const messyToml = [
+      'model = "grok-code"',
+      '',
+      '[plugins]',
+      '# First multi-line enabled array',
+      'enabled = [',
+      '  "headhoncho", # governance',
+      '  "rainmaker",',
+      '  "neckbeard"',
+      ']',
+      '# Duplicate enabled block to collapse',
+      'enabled = ["hipster", "rainmaker"]',
+      '',
+      '[telemetry]',
+      'enabled = false',
+      '',
+    ].join('\n');
+
+    const mergedToml = installer.mergeGrokEnabledPluginsToml(messyToml, 'measureup');
+    const enabledLines = mergedToml
+      .split('\n')
+      .filter((l) => /^enabled\s*=\s*\[/.test(l.trim()));
+    assert.equal(enabledLines.length, 1, 'duplicate/multi-line enabled arrays must collapse into one line');
+    for (const expected of ['"headhoncho"', '"rainmaker"', '"neckbeard"', '"hipster"', '"measureup"']) {
+      assert.ok(enabledLines[0].includes(expected), `expected ${expected} preserved in ${enabledLines[0]}`);
+    }
+    assert.ok(mergedToml.includes('[telemetry]\nenabled = false'));
+
+    // 4c. pruneSupersededCacheVersions across Claude Code, Codex, and Grok while leaving sibling Crew untouched
+    const fakeHome = path.join(tmp, 'home');
+    const claudeCache = path.join(fakeHome, '.claude', 'plugins', 'cache', 'measureup', 'measureup');
+    const claudeSibling = path.join(fakeHome, '.claude', 'plugins', 'cache', 'rainmaker', 'rainmaker', '0.9.0');
+    fs.mkdirSync(path.join(claudeCache, '0.0.9'), { recursive: true });
+    fs.mkdirSync(path.join(claudeCache, '0.1.0'), { recursive: true });
+    fs.mkdirSync(claudeSibling, { recursive: true });
+
+    const codexPersona = path.join(fakeHome, '.codex', 'plugins', 'cache', 'measureup');
+    const codexCache = path.join(codexPersona, 'measureup');
+    const codexTemp = path.join(codexPersona, 'plugin-install-temp99');
+    const codexSibling = path.join(fakeHome, '.codex', 'plugins', 'cache', 'neckbeard', 'neckbeard', '0.5.0');
+    fs.mkdirSync(path.join(codexCache, '0.0.8'), { recursive: true });
+    fs.mkdirSync(path.join(codexCache, '0.1.0'), { recursive: true });
+    fs.mkdirSync(codexTemp, { recursive: true });
+    fs.mkdirSync(codexSibling, { recursive: true });
+
+    const grokInstalled = path.join(fakeHome, '.grok', 'installed-plugins');
+    const grokCanonical = path.join(grokInstalled, 'measureup-abc123');
+    const grokStaleLocal = path.join(grokInstalled, 'measureup-local');
+    const grokSibling = path.join(grokInstalled, 'rainmaker-xyz789');
+    fs.mkdirSync(grokCanonical, { recursive: true });
+    fs.mkdirSync(grokStaleLocal, { recursive: true });
+    fs.mkdirSync(grokSibling, { recursive: true });
+    const regFile = path.join(grokInstalled, 'registry.json');
+    fs.writeFileSync(
+      regFile,
+      JSON.stringify(
+        {
+          version: 1,
+          repos: {
+            'measureup-abc123': { path: grokCanonical },
+            'measureup-local': { path: grokStaleLocal },
+            'rainmaker-xyz789': { path: grokSibling },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const pruneEnv = { HOME: fakeHome, USERPROFILE: fakeHome };
+    const pruneRes = installer.pruneSupersededCacheVersions(fakeHome, '0.1.0', { env: pruneEnv, dryRun: false });
+
+    // Claude pruned 0.0.9, kept 0.1.0 & rainmaker sibling
+    assert.equal(pruneRes.claudePruned.length, 1);
+    assert.equal(fs.existsSync(path.join(claudeCache, '0.0.9')), false);
+    assert.equal(fs.existsSync(path.join(claudeCache, '0.1.0')), true);
+    assert.equal(fs.existsSync(claudeSibling), true);
+
+    // Codex pruned 0.0.8 & plugin-install-temp99, kept 0.1.0 & neckbeard sibling
+    assert.equal(pruneRes.codexPruned.length, 2);
+    assert.equal(fs.existsSync(path.join(codexCache, '0.0.8')), false);
+    assert.equal(fs.existsSync(codexTemp), false);
+    assert.equal(fs.existsSync(path.join(codexCache, '0.1.0')), true);
+    assert.equal(fs.existsSync(codexSibling), true);
+
+    // Grok pruned duplicate measureup-local & obsolete registry key, kept canonical & rainmaker sibling
+    assert.equal(pruneRes.grokPruned.length, 1);
+    assert.deepStrictEqual(pruneRes.grokRegistryKeysPruned, ['measureup-local']);
+    assert.equal(fs.existsSync(grokStaleLocal), false);
+    assert.equal(fs.existsSync(grokCanonical), true);
+    assert.equal(fs.existsSync(grokSibling), true);
+    const updatedReg = JSON.parse(fs.readFileSync(regFile, 'utf8'));
+    assert.deepStrictEqual(Object.keys(updatedReg.repos).sort(), ['measureup-abc123', 'rainmaker-xyz789']);
+
+    // 4d. syncAllHarnesses({ dryRun: true }) returns all 8 harness entries without mutating disk
+    const dryHome = path.join(tmp, 'dry-home');
+    fs.mkdirSync(path.join(dryHome, '.claude'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.codex'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.grok'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.gemini', 'config', 'plugins'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.gemini', 'extensions'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.copilot'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.pi', 'agent', 'extensions'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.config', 'opencode'), { recursive: true });
+
+    const beforeTree = listFilesRecursive(dryHome);
+    const report = installer.syncAllHarnesses({
+      dryRun: true,
+      home: dryHome,
+      env: { HOME: dryHome, USERPROFILE: dryHome, PATH: '' },
+    });
+    const afterTree = listFilesRecursive(dryHome);
+
+    assert.equal(report.dryRun, true);
+    assert.equal(report.results.length, 8);
+    assert.deepStrictEqual(
+      report.results.map((r) => r.harness),
+      [
+        'Claude Code',
+        'OpenAI Codex',
+        'Grok CLI',
+        'Antigravity CLI',
+        'Gemini CLI',
+        'GitHub Copilot CLI',
+        'Pi / Oh My Pi',
+        'OpenCode / Kilo Code',
+      ]
+    );
+    assert.equal(
+      report.results.every((r) => r.detected === true),
+      true,
+      'all 8 synthetic harness directories should be detected in dry-run'
+    );
+    assert.deepStrictEqual(afterTree, beforeTree, 'dryRun: true must not mutate disk');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
