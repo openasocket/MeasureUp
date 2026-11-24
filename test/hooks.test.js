@@ -1387,6 +1387,7 @@ test('hooks/session-start.js: empty-workspace output stays strictly <= 1,100 est
       `empty-workspace additionalContext estimated tokens (${(ctxBytes / 4).toFixed(1)}, ${ctxBytes}B) exceeded 1100 cap`
     );
     assert.ok(ctx.includes('MEASUREUP MODE ACTIVE'));
+    assert.ok(ctx.includes('Grounded Candor (Anti-Sycophancy)'));
     assert.ok(ctx.includes('Instrumented-Clean'));
     assert.ok(ctx.includes('Statistically-Honest'));
     assert.ok(ctx.includes('Margin-Positive'));
