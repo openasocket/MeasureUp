@@ -1,0 +1,1297 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * MeasureUp (Delta Dana / Delta Dave) Cross-Platform Hermetic 8-Harness Installer & Updater
+ *
+ * Zero external dependencies (Node >=18 built-ins only; Windows, macOS, Linux).
+ * Auto-discovers, syncs, and prunes superseded cache versions across all 8 Crew-compatible
+ * AI coding harnesses without clobbering sibling Crew plugins:
+ *   1. Claude Code         (~/.claude/plugins + known_marketplaces/installed_plugins/settings.json)
+ *   2. OpenAI Codex        (~/.codex/plugins/cache/measureup/measureup/<ver> + config.toml)
+ *   3. Grok CLI            (~/.grok/installed-plugins + registry.json + config.toml)
+ *   4. Antigravity CLI     (~/.gemini/config/plugins/measureup)
+ *   5. Gemini CLI          (~/.gemini/extensions/measureup)
+ *   6. GitHub Copilot CLI  (copilot plugin marketplace add / update / install)
+ *   7. Pi / Oh My Pi       (pi install / ~/.pi/agent/extensions)
+ *   8. OpenCode / Kilo     (~/.config/opencode/plugins/measureup.mjs)
+ *
+ * Security Hardening (RT-GATE-10):
+ *   - Strictly `shell: false` everywhere — zero shell string interpolation.
+ *   - `scrubChildEnv` strips dangerous loader/git/shell env vars and sets `GIT_CONFIG_NOSYSTEM=1`.
+ *   - `resolveCmdShim` + `buildSafeSpawnSpec` reject control chars, metacharacters, and trailing
+ *     dots/spaces on `.cmd`/`.bat` shims, verify realpath containment, and fail closed.
+ *   - `mergeGrokEnabledPluginsToml` enforces `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` and safely
+ *     collapses single-line and multi-line `enabled = [...]` blocks while preserving sibling plugins.
+ */
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const PLUGIN_ID = 'measureup';
+const REPO_SLUG = 'openasocket/MeasureUp';
+const REPO_URL = 'https://github.com/openasocket/MeasureUp';
+const REPO_GIT_URL = 'https://github.com/openasocket/MeasureUp.git';
+
+const SYNC_ITEMS = [
+  'AGENTS.md',
+  'README.md',
+  'SPEC.md',
+  'CREW_PROTOCOL.md',
+  'LICENSE',
+  'package.json',
+  'plugin.json',
+  'gemini-extension.json',
+  '.claude-plugin',
+  '.codex-plugin',
+  '.github',
+  '.grok-plugin',
+  '.opencode',
+  'pi-extension',
+  'agents',
+  'skills',
+  'hooks',
+  'sparks',
+  'assets',
+  'favicon.ico',
+];
+
+const SAFE_PLUGIN_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+const SAFE_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/;
+const SHELL_METACHAR_RE = /[&|;<>^%!`$\r\n\0"'()\t]/;
+const CONTROL_CHAR_RE = /[\r\n\0]/;
+const CMD_BATCH_EXT_RE = /\.(?:cmd|bat)[\s.]*$/i;
+const SAFE_WIN_PATHEXT = new Set(['.exe', '.cmd', '.bat']);
+
+const DANGEROUS_CHILD_ENV_VARS = [
+  'NODE_OPTIONS',
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_PATH',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'LD_AUDIT',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'DYLD_FRAMEWORK_PATH',
+  'ELECTRON_RUN_AS_NODE',
+  'GIT_SSH_COMMAND',
+  'GIT_SSH',
+  'GIT_CONFIG',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_CONFIG_COUNT',
+  'GIT_EXEC_PATH',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_ASKPASS',
+  'SSH_ASKPASS',
+  'BASH_ENV',
+  'ENV',
+  'ZDOTDIR',
+  'CDPATH',
+  'PROMPT_COMMAND',
+];
+
+function assertSafePluginId(value, context = 'pluginId') {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 64 ||
+    !SAFE_PLUGIN_ID_RE.test(value)
+  ) {
+    throw new Error(
+      `Invalid ${context}: must match ^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$ (1-64 chars), got ${JSON.stringify(String(value).slice(0, 64))}`
+    );
+  }
+  return value;
+}
+
+function assertSafeVersion(value, fallback = '0.1.0') {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw || !SAFE_VERSION_RE.test(raw) || raw.includes('..') || raw.includes('/') || raw.includes('\\')) {
+    return fallback;
+  }
+  return raw;
+}
+
+function readCurrentVersion(rootDir = ROOT) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+    return assertSafeVersion(pkg && pkg.version, '0.1.0');
+  } catch {
+    return '0.1.0';
+  }
+}
+
+function getHomeDir(env = process.env) {
+  return (env && (env.HOME || env.USERPROFILE)) || os.homedir();
+}
+
+function scrubChildEnv(env = process.env) {
+  const clean = { ...(env || {}) };
+  for (const key of DANGEROUS_CHILD_ENV_VARS) {
+    delete clean[key];
+  }
+  clean.GIT_CONFIG_NOSYSTEM = '1';
+  return clean;
+}
+
+function hardenedGitArgs(subArgs) {
+  const nullDev = process.platform === 'win32' ? 'NUL' : '/dev/null';
+  return [
+    '-c',
+    `core.hooksPath=${nullDev}`,
+    '-c',
+    'core.symlinks=false',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'protocol.file.allow=never',
+    '-c',
+    'submodule.recurse=false',
+    ...subArgs,
+  ];
+}
+
+function containsShellMetacharacters(value) {
+  return typeof value !== 'string' || SHELL_METACHAR_RE.test(value);
+}
+
+/**
+ * Parses a verified npm `.cmd` shim (`"%dp0%\...\file.js"` or `"%~dp0\...\file.js"`)
+ * into a direct `process.execPath` invocation after `fs.realpathSync` containment checks
+ * inside the shim's base directory (`RT-GATE-10`). Fails closed (`null`) otherwise.
+ */
+function resolveCmdShim(cmdPath) {
+  if (typeof cmdPath !== 'string' || !CMD_BATCH_EXT_RE.test(cmdPath)) {
+    return null;
+  }
+  if (/[\s.]$/.test(cmdPath)) {
+    return null;
+  }
+  try {
+    const stat = fs.lstatSync(cmdPath);
+    if (!stat.isFile() || stat.size > 16384) return null;
+
+    const content = fs.readFileSync(cmdPath, 'utf8');
+    const match = content.match(/"(?:%dp0%|%~dp0)[\\/]([^"\r\n]+\.(?:c?js|mjs))"/i);
+    if (!match) return null;
+
+    const relScript = match[1].replace(/\\/g, '/');
+    if (relScript.startsWith('/') || relScript.includes('\0') || relScript.split('/').includes('..')) {
+      return null;
+    }
+
+    const baseDir = fs.realpathSync(path.dirname(cmdPath));
+    const candidate = path.resolve(baseDir, relScript);
+    const resolvedScript = fs.realpathSync(candidate);
+
+    const relCheck = path.relative(baseDir, resolvedScript);
+    if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+      return null;
+    }
+    if (!/\.(?:c?js|mjs)$/i.test(resolvedScript)) {
+      return null;
+    }
+    if (!fs.statSync(resolvedScript).isFile()) {
+      return null;
+    }
+
+    return {
+      command: process.execPath,
+      scriptPath: resolvedScript,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds a hermetic, shell-free (`shell: false` always) spawn spec (`RT-GATE-10`).
+ * Rejects `\r`/`\n`/`\0` everywhere, rejects shell metacharacters and trailing dots/spaces
+ * on `.cmd`/`.bat` shims, resolves verified npm `.cmd` shims to `process.execPath`, and fails
+ * closed on unresolvable `.cmd`/`.bat` shims.
+ */
+function buildSafeSpawnSpec(binPath, args) {
+  if (typeof binPath !== 'string' || !binPath || !Array.isArray(args)) {
+    return { ok: false, error: 'invalid command arguments' };
+  }
+  if (CONTROL_CHAR_RE.test(binPath)) {
+    return { ok: false, error: 'control characters rejected in executable path' };
+  }
+  for (const arg of args) {
+    if (typeof arg !== 'string' || CONTROL_CHAR_RE.test(arg)) {
+      return { ok: false, error: 'control characters rejected in command argument' };
+    }
+  }
+
+  if (CMD_BATCH_EXT_RE.test(binPath)) {
+    if (/[\s.]$/.test(binPath)) {
+      return { ok: false, error: 'trailing dot/space rejected on .cmd/.bat path (RT-GATE-10)' };
+    }
+    if (containsShellMetacharacters(binPath)) {
+      return { ok: false, error: 'shell metacharacters rejected in .cmd/.bat path (RT-GATE-10)' };
+    }
+    for (const arg of args) {
+      if (containsShellMetacharacters(arg)) {
+        return { ok: false, error: 'shell metacharacters rejected in .cmd/.bat arguments (RT-GATE-10)' };
+      }
+    }
+    const resolved = resolveCmdShim(binPath);
+    if (!resolved) {
+      return {
+        ok: false,
+        error: 'refused to execute unresolvable .cmd/.bat shim without verified Node entrypoint (RT-GATE-10)',
+      };
+    }
+    return {
+      ok: true,
+      command: resolved.command,
+      args: [resolved.scriptPath, ...args],
+      shell: false,
+      resolvedFromShim: true,
+    };
+  }
+
+  return {
+    ok: true,
+    command: binPath,
+    args: [...args],
+    shell: false,
+    resolvedFromShim: false,
+  };
+}
+
+function findBinaryOnPath(binaryName, env = process.env) {
+  if (!binaryName || typeof binaryName !== 'string') return null;
+  const isWin = process.platform === 'win32';
+  const home = getHomeDir(env);
+  const pathSep = isWin ? ';' : ':';
+  const rawDirs = ((env && env.PATH) || '').split(pathSep).filter(Boolean);
+  const extraDirs = isWin
+    ? [
+        path.join(home, '.grok', 'bin'),
+        path.join(home, 'AppData', 'Roaming', 'npm'),
+        path.join(home, 'AppData', 'Local', 'Programs'),
+      ]
+    : [
+        path.join(home, '.grok', 'bin'),
+        path.join(home, '.local', 'bin'),
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+      ];
+  const searchDirs = [...new Set([...rawDirs, ...extraDirs])];
+  const exts = isWin
+    ? env && env.PATHEXT
+      ? env.PATHEXT.split(';')
+          .map((e) => e.trim().toLowerCase())
+          .filter((e) => SAFE_WIN_PATHEXT.has(e))
+      : ['.exe', '.cmd', '.bat']
+    : [''];
+
+  for (const dir of searchDirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, isWin ? `${binaryName}${ext}` : binaryName);
+      try {
+        const st = fs.statSync(candidate);
+        if (st.isFile()) return candidate;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
+function runCliSafe(binPath, args, env = process.env, timeoutMs = 25000, cwd = ROOT) {
+  const spec = buildSafeSpawnSpec(binPath, args);
+  if (!spec.ok) {
+    return { ok: false, status: -1, stdout: '', stderr: spec.error };
+  }
+  const res = spawnSync(spec.command, spec.args, {
+    cwd: cwd || ROOT,
+    env: scrubChildEnv(env),
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    shell: false,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return {
+    ok: res.status === 0,
+    status: res.status ?? -1,
+    stdout: String(res.stdout || '').trim(),
+    stderr: String(res.stderr || '').trim(),
+  };
+}
+
+function copyTreeFiltered(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const item of SYNC_ITEMS) {
+    const srcPath = path.join(srcDir, item);
+    if (!fs.existsSync(srcPath)) continue;
+    const destPath = path.join(destDir, item);
+    fs.cpSync(srcPath, destPath, { recursive: true, force: true });
+  }
+}
+
+function getLatestCommitSha(env = process.env, rootDir = ROOT) {
+  const gitBin = findBinaryOnPath('git', env);
+  if (!gitBin || !fs.existsSync(path.join(rootDir, '.git'))) return '';
+  const res = runCliSafe(gitBin, hardenedGitArgs(['rev-parse', 'HEAD']), env, 5000, rootDir);
+  return res.ok && /^[0-9a-fA-F]{7,64}$/.test(res.stdout) ? res.stdout.slice(0, 40) : '';
+}
+
+function maybePullLatest(env = process.env, rootDir = ROOT) {
+  const gitBin = findBinaryOnPath('git', env);
+  if (!gitBin || !fs.existsSync(path.join(rootDir, '.git'))) return { pulled: false, reason: 'no-git' };
+  const st = runCliSafe(gitBin, hardenedGitArgs(['status', '--porcelain']), env, 4000, rootDir);
+  if (!st.ok || st.stdout !== '') {
+    return { pulled: false, reason: 'dirty-working-tree' };
+  }
+  const pull = runCliSafe(
+    gitBin,
+    hardenedGitArgs(['pull', '--ff-only', 'origin', 'main', '--tags']),
+    env,
+    15000,
+    rootDir
+  );
+  return { pulled: pull.ok, reason: pull.ok ? 'pulled' : 'pull-skipped' };
+}
+
+// ---------------------------------------------------------------------------
+// Strict Grok TOML Merger (Single-Line & Multi-Line `enabled = [...]`)
+// ---------------------------------------------------------------------------
+
+function stripTomlCommentOutsideQuotes(line) {
+  let inQuote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuote) {
+      if (inQuote === '"' && ch === '\\' && i + 1 < line.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === inQuote) {
+        inQuote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function extractTomlStringElements(block) {
+  const bracketStart = block.indexOf('[');
+  const bracketEnd = block.lastIndexOf(']');
+  if (bracketStart === -1 || bracketEnd <= bracketStart) return [];
+  const inner = block.slice(bracketStart + 1, bracketEnd);
+  const items = [];
+  let i = 0;
+  while (i < inner.length) {
+    const ch = inner[i];
+    if (ch === '#') {
+      while (i < inner.length && inner[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      let val = '';
+      let closed = false;
+      while (i < inner.length) {
+        const c = inner[i];
+        if (quote === '"' && c === '\\' && i + 1 < inner.length) {
+          val += '\\' + inner[i + 1];
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          closed = true;
+          i += 1;
+          break;
+        }
+        val += c;
+        i += 1;
+      }
+      if (closed) items.push(val);
+    } else {
+      i += 1;
+    }
+  }
+  return items;
+}
+
+function countBracketDeltaOutsideQuotes(text) {
+  let delta = 0;
+  let inQuote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuote) {
+      if (inQuote === '"' && ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === inQuote) inQuote = null;
+    } else if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === '#') {
+      break;
+    } else if (ch === '[') {
+      delta += 1;
+    } else if (ch === ']') {
+      delta -= 1;
+    }
+  }
+  return delta;
+}
+
+function mergeGrokEnabledPluginsToml(tomlContent, pluginId = PLUGIN_ID) {
+  const safePluginId = assertSafePluginId(pluginId, 'pluginId');
+  const text = String(tomlContent || '').replace(/\r\n/g, '\n');
+  const lines = text.split('\n');
+
+  const hasRealPluginsHeader = lines.some(
+    (line) => stripTomlCommentOutsideQuotes(line).trim() === '[plugins]'
+  );
+  if (!hasRealPluginsHeader) {
+    const prefix = text.trimEnd();
+    return (prefix ? `${prefix}\n\n` : '') + `[plugins]\nenabled = ["${safePluginId}"]\n`;
+  }
+
+  const collected = new Set();
+  let scanInPlugins = false;
+  let collectingBlock = false;
+  let bracketDepth = 0;
+  let blockBuf = '';
+
+  for (const line of lines) {
+    const code = stripTomlCommentOutsideQuotes(line);
+    const trimmed = code.trim();
+    if (!collectingBlock && /^\[.+\]$/.test(trimmed)) {
+      scanInPlugins = trimmed === '[plugins]';
+      continue;
+    }
+    if (scanInPlugins && !collectingBlock && /^enabled\s*=\s*\[/.test(trimmed)) {
+      collectingBlock = true;
+      blockBuf = code;
+      bracketDepth = countBracketDeltaOutsideQuotes(code);
+      if (bracketDepth <= 0) {
+        for (const rawItem of extractTomlStringElements(blockBuf)) {
+          const clean = rawItem.trim();
+          if (clean && SAFE_PLUGIN_ID_RE.test(clean) && clean.length <= 64) {
+            collected.add(clean);
+          }
+        }
+        collectingBlock = false;
+        blockBuf = '';
+      }
+      continue;
+    }
+    if (collectingBlock) {
+      blockBuf += '\n' + code;
+      bracketDepth += countBracketDeltaOutsideQuotes(code);
+      if (bracketDepth <= 0) {
+        for (const rawItem of extractTomlStringElements(blockBuf)) {
+          const clean = rawItem.trim();
+          if (clean && SAFE_PLUGIN_ID_RE.test(clean) && clean.length <= 64) {
+            collected.add(clean);
+          }
+        }
+        collectingBlock = false;
+        blockBuf = '';
+      }
+    }
+  }
+
+  collected.add(safePluginId);
+  const formattedArray = `enabled = [${[...collected].map((p) => `"${p}"`).join(', ')}]`;
+
+  const out = [];
+  let inPlugins = false;
+  let insertedEnabledLine = false;
+  let skippingBlock = false;
+  let skipDepth = 0;
+
+  for (const line of lines) {
+    const code = stripTomlCommentOutsideQuotes(line);
+    const trimmed = code.trim();
+    if (skippingBlock) {
+      skipDepth += countBracketDeltaOutsideQuotes(code);
+      if (skipDepth <= 0) {
+        skippingBlock = false;
+      }
+      continue;
+    }
+    if (/^\[.+\]$/.test(trimmed)) {
+      if (inPlugins && !insertedEnabledLine) {
+        out.push(formattedArray);
+        insertedEnabledLine = true;
+      }
+      inPlugins = trimmed === '[plugins]';
+      out.push(line);
+      continue;
+    }
+    if (inPlugins && /^enabled\s*=\s*\[/.test(trimmed)) {
+      if (!insertedEnabledLine) {
+        out.push(formattedArray);
+        insertedEnabledLine = true;
+      }
+      const depth = countBracketDeltaOutsideQuotes(code);
+      if (depth > 0) {
+        skippingBlock = true;
+        skipDepth = depth;
+      }
+      continue;
+    }
+    out.push(line);
+  }
+  if (inPlugins && !insertedEnabledLine) {
+    out.push(formattedArray);
+  }
+  return out.join('\n').trimEnd() + '\n';
+}
+
+// ---------------------------------------------------------------------------
+// Superseded Cache-Version & Stale Duplicate Pruning (Claude, Codex, Grok)
+// ---------------------------------------------------------------------------
+
+/**
+ * Prunes superseded `<old-version>` cache directories and stale duplicate plugin folders for
+ * `measureup` without touching sibling Crew plugins:
+ *   - Claude Code: `~/.claude/plugins/cache/measureup/measureup/<old-version>` (`entry !== version`)
+ *   - OpenAI Codex: `~/.codex/plugins/cache/measureup/measureup/<old-version>` + stale `plugin-install-*`
+ *   - Grok CLI: stale duplicate `~/.grok/installed-plugins/measureup-*` folders & obsolete `registry.json` keys
+ *
+ * Accepts either `(home, version, options)` or `({ home, env, version, dryRun, pluginId })`.
+ */
+function pruneSupersededCacheVersions(homeOrOptions, versionArg, extraOpts = {}) {
+  let home;
+  let env;
+  let version;
+  let dryRun;
+  let pluginId;
+
+  if (homeOrOptions && typeof homeOrOptions === 'object') {
+    env = homeOrOptions.env || process.env;
+    home = homeOrOptions.home || getHomeDir(env);
+    version = assertSafeVersion(homeOrOptions.version || readCurrentVersion(), '0.1.0');
+    dryRun = Boolean(homeOrOptions.dryRun);
+    pluginId = assertSafePluginId(homeOrOptions.pluginId || PLUGIN_ID, 'pluginId');
+  } else {
+    env = (extraOpts && extraOpts.env) || process.env;
+    home = homeOrOptions || getHomeDir(env);
+    version = assertSafeVersion(versionArg || readCurrentVersion(), '0.1.0');
+    dryRun = Boolean(extraOpts && extraOpts.dryRun);
+    pluginId = assertSafePluginId((extraOpts && extraOpts.pluginId) || PLUGIN_ID, 'pluginId');
+  }
+
+  const summary = {
+    version,
+    pluginId,
+    dryRun,
+    claudePruned: [],
+    codexPruned: [],
+    grokPruned: [],
+    grokRegistryKeysPruned: [],
+  };
+
+  // 1. Claude Code superseded cache versions
+  const claudeRoot = (env && env.CLAUDE_CONFIG_DIR) || path.join(home, '.claude');
+  const claudeCacheParent = path.join(claudeRoot, 'plugins', 'cache', pluginId, pluginId);
+  const claudeCurrentDir = path.join(claudeCacheParent, version);
+  if (fs.existsSync(claudeCacheParent) && fs.existsSync(claudeCurrentDir)) {
+    try {
+      for (const entry of fs.readdirSync(claudeCacheParent)) {
+        if (entry === version) continue;
+        const target = path.join(claudeCacheParent, entry);
+        summary.claudePruned.push(target);
+        if (!dryRun) {
+          fs.rmSync(target, { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // Best-effort pruning
+    }
+  }
+
+  // 2. OpenAI Codex superseded cache versions + stale plugin-install-* temp dirs
+  const codexRoot = (env && env.CODEX_HOME) || path.join(home, '.codex');
+  const codexPersonaRoot = path.join(codexRoot, 'plugins', 'cache', pluginId);
+  const codexCacheParent = path.join(codexPersonaRoot, pluginId);
+  const codexCurrentDir = path.join(codexCacheParent, version);
+  if (fs.existsSync(codexCacheParent) && fs.existsSync(codexCurrentDir)) {
+    try {
+      for (const entry of fs.readdirSync(codexCacheParent)) {
+        if (entry === version) continue;
+        const target = path.join(codexCacheParent, entry);
+        summary.codexPruned.push(target);
+        if (!dryRun) {
+          fs.rmSync(target, { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // Best-effort pruning
+    }
+  }
+  if (fs.existsSync(codexPersonaRoot)) {
+    try {
+      for (const sibling of fs.readdirSync(codexPersonaRoot)) {
+        if (!sibling.startsWith('plugin-install-')) continue;
+        const target = path.join(codexPersonaRoot, sibling);
+        summary.codexPruned.push(target);
+        if (!dryRun) {
+          fs.rmSync(target, { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // Best-effort pruning
+    }
+  }
+
+  // 3. Grok CLI stale duplicate `<pluginId>-*` directories & obsolete `registry.json` keys
+  const grokRoot = path.join(home, '.grok');
+  const grokInstalledDir = path.join(grokRoot, 'installed-plugins');
+  if (fs.existsSync(grokInstalledDir)) {
+    try {
+      const matchingDirs = fs
+        .readdirSync(grokInstalledDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && (d.name === `${pluginId}-local` || d.name.startsWith(`${pluginId}-`)))
+        .map((d) => {
+          const full = path.join(grokInstalledDir, d.name);
+          let mtimeMs = 0;
+          try {
+            mtimeMs = fs.statSync(full).mtimeMs;
+          } catch {
+            mtimeMs = 0;
+          }
+          return { name: d.name, full, isLocalFallback: d.name === `${pluginId}-local`, mtimeMs };
+        })
+        .sort((a, b) => {
+          if (a.isLocalFallback !== b.isLocalFallback) return a.isLocalFallback ? 1 : -1;
+          if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+          return a.name.localeCompare(b.name);
+        });
+
+      const canonical = matchingDirs[0];
+      const canonicalName = (canonical && canonical.name) || `${pluginId}-local`;
+
+      for (const stale of matchingDirs.slice(1)) {
+        summary.grokPruned.push(stale.full);
+        if (!dryRun) {
+          fs.rmSync(stale.full, { recursive: true, force: true });
+        }
+      }
+
+      const regFile = path.join(grokInstalledDir, 'registry.json');
+      if (fs.existsSync(regFile)) {
+        const reg = JSON.parse(fs.readFileSync(regFile, 'utf8'));
+        if (reg && typeof reg === 'object' && reg.repos && typeof reg.repos === 'object') {
+          let changed = false;
+          for (const regKey of Object.keys(reg.repos)) {
+            if (
+              regKey !== canonicalName &&
+              (regKey === `${pluginId}-local` || regKey.startsWith(`${pluginId}-`))
+            ) {
+              summary.grokRegistryKeysPruned.push(regKey);
+              delete reg.repos[regKey];
+              changed = true;
+            }
+          }
+          if (changed && !dryRun) {
+            fs.writeFileSync(regFile, JSON.stringify(reg, null, 2) + '\n', 'utf8');
+          }
+        }
+      }
+    } catch {
+      // Best-effort pruning
+    }
+  }
+
+  return summary;
+}
+
+// ---------------------------------------------------------------------------
+// Per-Harness Sync Routines (8 Harnesses, Zero Sibling Clobbering)
+// ---------------------------------------------------------------------------
+
+function syncClaudeCode(binPath, home, version, commitSha, opts) {
+  const claudeRoot = (opts.env && opts.env.CLAUDE_CONFIG_DIR) || path.join(home, '.claude');
+  const pluginsRoot = path.join(claudeRoot, 'plugins');
+  const hasDir = fs.existsSync(claudeRoot);
+  if (!binPath && !hasDir) {
+    return { harness: 'Claude Code', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'Claude Code',
+      detected: true,
+      binary: binPath || claudeRoot,
+      action: `would sync v${version}, merge settings.json, and prune superseded cache versions`,
+    };
+  }
+
+  const actions = [];
+  if (binPath && !opts.noPull) {
+    runCliSafe(binPath, ['plugin', 'marketplace', 'add', REPO_SLUG], opts.env);
+    runCliSafe(binPath, ['plugin', 'marketplace', 'update', PLUGIN_ID], opts.env);
+    const up = runCliSafe(binPath, ['plugin', 'update', `${PLUGIN_ID}@${PLUGIN_ID}`], opts.env);
+    if (!up.ok) {
+      runCliSafe(binPath, ['plugin', 'install', `${PLUGIN_ID}@${PLUGIN_ID}`], opts.env);
+    }
+    actions.push('CLI synced');
+  }
+
+  if (hasDir || fs.existsSync(pluginsRoot)) {
+    fs.mkdirSync(pluginsRoot, { recursive: true });
+    const nowIso = new Date().toISOString();
+    const mpDir = path.join(pluginsRoot, 'marketplaces', PLUGIN_ID);
+    copyTreeFiltered(ROOT, mpDir);
+
+    const cacheParent = path.join(pluginsRoot, 'cache', PLUGIN_ID, PLUGIN_ID);
+    const targetCacheDir = path.join(cacheParent, version);
+    copyTreeFiltered(ROOT, targetCacheDir);
+
+    const knownMpFile = path.join(pluginsRoot, 'known_marketplaces.json');
+    try {
+      const known = fs.existsSync(knownMpFile)
+        ? JSON.parse(fs.readFileSync(knownMpFile, 'utf8'))
+        : {};
+      known[PLUGIN_ID] = {
+        source: { source: 'github', repo: REPO_SLUG },
+        installLocation: mpDir,
+        lastUpdated: nowIso,
+      };
+      fs.writeFileSync(knownMpFile, JSON.stringify(known, null, 2) + '\n', 'utf8');
+    } catch {
+      // Preserve unreadable existing file
+    }
+
+    const installedFile = path.join(pluginsRoot, 'installed_plugins.json');
+    try {
+      const data = fs.existsSync(installedFile)
+        ? JSON.parse(fs.readFileSync(installedFile, 'utf8'))
+        : { version: 2, plugins: {} };
+      data.plugins = data.plugins || {};
+      const key = `${PLUGIN_ID}@${PLUGIN_ID}`;
+      const prev = Array.isArray(data.plugins[key]) && data.plugins[key][0];
+      data.plugins[key] = [
+        {
+          scope: (prev && prev.scope) || 'user',
+          installPath: targetCacheDir,
+          version,
+          installedAt: (prev && prev.installedAt) || nowIso,
+          lastUpdated: nowIso,
+          ...(commitSha ? { gitCommitSha: commitSha } : {}),
+        },
+      ];
+      fs.writeFileSync(installedFile, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    } catch {
+      // Preserve unreadable existing file
+    }
+
+    const settingsFile = path.join(claudeRoot, 'settings.json');
+    try {
+      const s = fs.existsSync(settingsFile)
+        ? JSON.parse(fs.readFileSync(settingsFile, 'utf8'))
+        : {};
+      s.enabledPlugins = s.enabledPlugins || {};
+      s.enabledPlugins[`${PLUGIN_ID}@${PLUGIN_ID}`] = true;
+      s.extraKnownMarketplaces = s.extraKnownMarketplaces || {};
+      s.extraKnownMarketplaces[PLUGIN_ID] = {
+        source: { source: 'github', repo: REPO_SLUG },
+      };
+      fs.writeFileSync(settingsFile, JSON.stringify(s, null, 2) + '\n', 'utf8');
+    } catch {
+      // Preserve unreadable existing file
+    }
+
+    const pruned = pruneSupersededCacheVersions(home, version, { env: opts.env, dryRun: false });
+    actions.push(`cache synced -> v${version}`);
+    if (pruned.claudePruned.length > 0) {
+      actions.push(`pruned ${pruned.claudePruned.length} stale version(s)`);
+    }
+  }
+
+  return {
+    harness: 'Claude Code',
+    detected: true,
+    binary: binPath || claudeRoot,
+    action: actions.join(' · ') || `updated to v${version}`,
+  };
+}
+
+function syncCodex(binPath, home, version, opts) {
+  const codexRoot = (opts.env && opts.env.CODEX_HOME) || path.join(home, '.codex');
+  const hasDir = fs.existsSync(codexRoot);
+  if (!binPath && !hasDir) {
+    return { harness: 'OpenAI Codex', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'OpenAI Codex',
+      detected: true,
+      binary: binPath || codexRoot,
+      action: `would sync v${version}, merge config.toml, and prune superseded cache/temp dirs`,
+    };
+  }
+
+  const actions = [];
+  if (binPath && !opts.noPull) {
+    runCliSafe(binPath, ['plugin', 'marketplace', 'add', REPO_SLUG], opts.env);
+    runCliSafe(binPath, ['plugin', 'add', `${PLUGIN_ID}@${PLUGIN_ID}`], opts.env);
+    actions.push('CLI synced');
+  }
+
+  if (hasDir || binPath) {
+    const cacheParent = path.join(codexRoot, 'plugins', 'cache', PLUGIN_ID, PLUGIN_ID);
+    const targetCacheDir = path.join(cacheParent, version);
+    copyTreeFiltered(ROOT, targetCacheDir);
+    actions.push(`cache synced -> v${version}`);
+
+    const configToml = path.join(codexRoot, 'config.toml');
+    try {
+      let toml = fs.existsSync(configToml) ? fs.readFileSync(configToml, 'utf8') : '';
+      let changed = false;
+      if (!toml.includes(`[marketplaces.${PLUGIN_ID}]`)) {
+        toml =
+          (toml.trimEnd() ? `${toml.trimEnd()}\n\n` : '') +
+          `[marketplaces.${PLUGIN_ID}]\nsource_type = "git"\nsource = "${REPO_GIT_URL}"\n`;
+        changed = true;
+      }
+      if (!toml.includes(`[plugins."${PLUGIN_ID}@${PLUGIN_ID}"]`)) {
+        toml =
+          (toml.trimEnd() ? `${toml.trimEnd()}\n\n` : '') +
+          `[plugins."${PLUGIN_ID}@${PLUGIN_ID}"]\nenabled = true\n`;
+        changed = true;
+      } else if (
+        new RegExp(`(\\[plugins\\."${PLUGIN_ID}@${PLUGIN_ID}"\\]\\s*\\n\\s*enabled\\s*=\\s*)false`, 'i').test(
+          toml
+        )
+      ) {
+        toml = toml.replace(
+          new RegExp(`(\\[plugins\\."${PLUGIN_ID}@${PLUGIN_ID}"\\]\\s*\\n\\s*enabled\\s*=\\s*)false`, 'gi'),
+          '$1true'
+        );
+        changed = true;
+      }
+      if (changed) {
+        fs.mkdirSync(codexRoot, { recursive: true });
+        fs.writeFileSync(configToml, toml.trimEnd() + '\n', 'utf8');
+        actions.push('merged config.toml');
+      }
+    } catch {
+      // Best-effort TOML merge
+    }
+
+    const pruned = pruneSupersededCacheVersions(home, version, { env: opts.env, dryRun: false });
+    if (pruned.codexPruned.length > 0) {
+      actions.push(`pruned ${pruned.codexPruned.length} stale dir(s)`);
+    }
+  }
+
+  return {
+    harness: 'OpenAI Codex',
+    detected: true,
+    binary: binPath || codexRoot,
+    action: actions.join(' · ') || `updated to v${version}`,
+  };
+}
+
+function syncGrok(binPath, home, version, commitSha, opts) {
+  const grokRoot = path.join(home, '.grok');
+  const hasDir = fs.existsSync(grokRoot);
+  if (!binPath && !hasDir) {
+    return { harness: 'Grok CLI', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'Grok CLI',
+      detected: true,
+      binary: binPath || grokRoot,
+      action: `would sync v${version}, merge config.toml, and prune duplicate ${PLUGIN_ID}-* entries`,
+    };
+  }
+
+  const actions = [];
+  if (binPath && !opts.noPull) {
+    runCliSafe(binPath, ['plugin', 'install', REPO_SLUG, '--trust'], opts.env);
+    actions.push('CLI synced');
+  }
+
+  const nowIso = new Date().toISOString();
+  const installedDir = path.join(grokRoot, 'installed-plugins');
+  fs.mkdirSync(installedDir, { recursive: true });
+
+  const matchingDirs = fs
+    .readdirSync(installedDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && (d.name === `${PLUGIN_ID}-local` || d.name.startsWith(`${PLUGIN_ID}-`)))
+    .map((d) => {
+      const full = path.join(installedDir, d.name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs.statSync(full).mtimeMs;
+      } catch {
+        mtimeMs = 0;
+      }
+      return { name: d.name, isLocalFallback: d.name === `${PLUGIN_ID}-local`, mtimeMs };
+    })
+    .sort((a, b) => {
+      if (a.isLocalFallback !== b.isLocalFallback) return a.isLocalFallback ? 1 : -1;
+      if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+      return a.name.localeCompare(b.name);
+    });
+
+  const targetFolder = (matchingDirs[0] && matchingDirs[0].name) || `${PLUGIN_ID}-local`;
+  const targetPath = path.join(installedDir, targetFolder);
+  copyTreeFiltered(ROOT, targetPath);
+
+  const regFile = path.join(installedDir, 'registry.json');
+  try {
+    const reg = fs.existsSync(regFile)
+      ? JSON.parse(fs.readFileSync(regFile, 'utf8'))
+      : { version: 1, repos: {} };
+    reg.repos = reg.repos || {};
+    const existing = reg.repos[targetFolder];
+    reg.repos[targetFolder] = {
+      kind: {
+        type: 'Git',
+        url: REPO_URL,
+        commit: commitSha || (existing && existing.kind && existing.kind.commit) || 'HEAD',
+      },
+      installed_at: (existing && existing.installed_at) || nowIso,
+      updated_at: nowIso,
+      path: targetPath,
+      plugins: { [PLUGIN_ID]: {} },
+    };
+    fs.writeFileSync(regFile, JSON.stringify(reg, null, 2) + '\n', 'utf8');
+  } catch {
+    // Best-effort registry update
+  }
+  actions.push(`synced ${targetFolder} -> v${version}`);
+
+  const pruned = pruneSupersededCacheVersions(home, version, { env: opts.env, dryRun: false });
+  if (pruned.grokPruned.length > 0 || pruned.grokRegistryKeysPruned.length > 0) {
+    actions.push(
+      `pruned ${pruned.grokPruned.length} duplicate dir(s), ${pruned.grokRegistryKeysPruned.length} key(s)`
+    );
+  }
+
+  const cfgFile = path.join(grokRoot, 'config.toml');
+  try {
+    const raw = fs.existsSync(cfgFile) ? fs.readFileSync(cfgFile, 'utf8') : '';
+    const normalized = mergeGrokEnabledPluginsToml(raw, PLUGIN_ID);
+    if (normalized !== raw) {
+      fs.writeFileSync(cfgFile, normalized, 'utf8');
+      actions.push('merged config.toml');
+    }
+  } catch {
+    // Best-effort TOML merge
+  }
+
+  return {
+    harness: 'Grok CLI',
+    detected: true,
+    binary: binPath || grokRoot,
+    action: actions.join(' · ') || `updated to v${version}`,
+  };
+}
+
+function syncAntigravity(binPath, home, version, opts) {
+  const agyPluginsRoot = path.join(home, '.gemini', 'config', 'plugins');
+  const agyPluginDir = path.join(agyPluginsRoot, PLUGIN_ID);
+  const hasDir = fs.existsSync(agyPluginsRoot);
+  if (!binPath && !hasDir) {
+    return { harness: 'Antigravity CLI', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'Antigravity CLI',
+      detected: true,
+      binary: binPath || agyPluginDir,
+      action: `would sync ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version}`,
+    };
+  }
+
+  const actions = [];
+  if (binPath && !opts.noPull) {
+    runCliSafe(binPath, ['plugin', 'install', REPO_URL], opts.env);
+    actions.push('CLI synced');
+  }
+  if (hasDir || fs.existsSync(agyPluginDir) || binPath) {
+    copyTreeFiltered(ROOT, agyPluginDir);
+    actions.push(`synced ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version}`);
+  }
+  return {
+    harness: 'Antigravity CLI',
+    detected: true,
+    binary: binPath || agyPluginDir,
+    action: actions.join(' · '),
+  };
+}
+
+function syncGeminiCli(binPath, home, version, opts) {
+  const geminiExtRoot = path.join(home, '.gemini', 'extensions');
+  const extDir = path.join(geminiExtRoot, PLUGIN_ID);
+  const hasDir = fs.existsSync(geminiExtRoot);
+  if (!binPath && !hasDir) {
+    return { harness: 'Gemini CLI', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'Gemini CLI',
+      detected: true,
+      binary: binPath || extDir,
+      action: `would sync ~/.gemini/extensions/${PLUGIN_ID} -> v${version}`,
+    };
+  }
+
+  copyTreeFiltered(ROOT, extDir);
+  return {
+    harness: 'Gemini CLI',
+    detected: true,
+    binary: binPath || extDir,
+    action: `synced ~/.gemini/extensions/${PLUGIN_ID} -> v${version}`,
+  };
+}
+
+function syncCopilotCli(binPath, home, version, opts) {
+  const copilotDir = path.join(home, '.copilot');
+  const hasDir = fs.existsSync(copilotDir);
+  if (!binPath && !hasDir) {
+    return { harness: 'GitHub Copilot CLI', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'GitHub Copilot CLI',
+      detected: true,
+      binary: binPath || copilotDir,
+      action: `would run copilot marketplace add/update/install -> v${version}`,
+    };
+  }
+
+  const actions = [];
+  if (binPath && !opts.noPull) {
+    runCliSafe(binPath, ['plugin', 'marketplace', 'add', REPO_SLUG], opts.env);
+    runCliSafe(binPath, ['plugin', 'marketplace', 'update', PLUGIN_ID], opts.env);
+    const up = runCliSafe(binPath, ['plugin', 'update', `${PLUGIN_ID}@${PLUGIN_ID}`], opts.env);
+    if (!up.ok) {
+      runCliSafe(binPath, ['plugin', 'install', `${PLUGIN_ID}@${PLUGIN_ID}`], opts.env);
+    }
+    actions.push(`CLI updated -> v${version}`);
+  } else if (hasDir) {
+    copyTreeFiltered(ROOT, path.join(copilotDir, 'plugins', PLUGIN_ID));
+    actions.push(`synced ~/.copilot/plugins/${PLUGIN_ID} -> v${version}`);
+  }
+
+  return {
+    harness: 'GitHub Copilot CLI',
+    detected: true,
+    binary: binPath || copilotDir,
+    action: actions.join(' · ') || `updated to v${version}`,
+  };
+}
+
+function syncPi(bins, home, version, opts) {
+  const piBin = bins.pi || bins.omp;
+  const piExtDir = path.join(home, '.pi', 'agent', 'extensions');
+  const ompExtDir = path.join(home, '.omp', 'agent', 'extensions');
+  const hasDir = fs.existsSync(piExtDir) || fs.existsSync(ompExtDir);
+  if (!piBin && !hasDir) {
+    return { harness: 'Pi / Oh My Pi', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'Pi / Oh My Pi',
+      detected: true,
+      binary: piBin || (fs.existsSync(piExtDir) ? piExtDir : ompExtDir),
+      action: `would sync pi-extension -> v${version}`,
+    };
+  }
+
+  const actions = [];
+  if (piBin) {
+    runCliSafe(piBin, ['install', ROOT], opts.env);
+    actions.push('pi install synced');
+  }
+  if (fs.existsSync(piExtDir)) {
+    copyTreeFiltered(ROOT, path.join(piExtDir, PLUGIN_ID));
+    actions.push(`synced ~/.pi/agent/extensions/${PLUGIN_ID} -> v${version}`);
+  }
+  if (fs.existsSync(ompExtDir)) {
+    copyTreeFiltered(ROOT, path.join(ompExtDir, PLUGIN_ID));
+    actions.push(`synced ~/.omp/agent/extensions/${PLUGIN_ID} -> v${version}`);
+  }
+  return {
+    harness: 'Pi / Oh My Pi',
+    detected: true,
+    binary: piBin || piExtDir,
+    action: actions.join(' · ') || `synced pi-extension -> v${version}`,
+  };
+}
+
+function syncOpenCode(bins, home, version, opts) {
+  const ocBin = bins.opencode || bins.kilo;
+  const ocRoot = path.join(home, '.config', 'opencode');
+  const ocPluginsDir = path.join(ocRoot, 'plugins');
+  const hasDir = fs.existsSync(ocRoot);
+  if (!ocBin && !hasDir) {
+    return { harness: 'OpenCode / Kilo Code', detected: false, action: 'skipped (not installed)' };
+  }
+  if (opts.dryRun) {
+    return {
+      harness: 'OpenCode / Kilo Code',
+      detected: true,
+      binary: ocBin || ocPluginsDir,
+      action: `would sync ~/.config/opencode/plugins/${PLUGIN_ID}.mjs -> v${version}`,
+    };
+  }
+
+  const bundleDir = path.join(ocRoot, PLUGIN_ID);
+  copyTreeFiltered(ROOT, bundleDir);
+  fs.mkdirSync(ocPluginsDir, { recursive: true });
+  const shim = [
+    '// MeasureUp (Delta Dana / Delta Dave) OpenCode / Kilo Code plugin entrypoint.',
+    `export * from '../${PLUGIN_ID}/.opencode/plugins/${PLUGIN_ID}.mjs';`,
+    `export { default } from '../${PLUGIN_ID}/.opencode/plugins/${PLUGIN_ID}.mjs';`,
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(ocPluginsDir, `${PLUGIN_ID}.mjs`), shim, 'utf8');
+
+  return {
+    harness: 'OpenCode / Kilo Code',
+    detected: true,
+    binary: ocBin || ocPluginsDir,
+    action: `synced ~/.config/opencode/plugins/${PLUGIN_ID}.mjs -> v${version}`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Orchestrator & Report Formatter
+// ---------------------------------------------------------------------------
+
+function syncAllHarnesses(options = {}) {
+  const env = options.env || process.env;
+  const dryRun = Boolean(options.dryRun);
+  const noPull = options.noPull !== undefined ? Boolean(options.noPull) : dryRun;
+  const home = options.home || getHomeDir(env);
+
+  if (!dryRun && !noPull && options.pull === true) {
+    maybePullLatest(env, ROOT);
+  }
+
+  const version = readCurrentVersion(ROOT);
+  const commitSha = getLatestCommitSha(env, ROOT);
+
+  const bins = {
+    claude: findBinaryOnPath('claude', env),
+    codex: findBinaryOnPath('codex', env),
+    copilot: findBinaryOnPath('copilot', env),
+    grok: findBinaryOnPath('grok', env),
+    agy: findBinaryOnPath('agy', env),
+    gemini: findBinaryOnPath('gemini', env),
+    pi: findBinaryOnPath('pi', env),
+    omp: findBinaryOnPath('omp', env),
+    opencode: findBinaryOnPath('opencode', env),
+    kilo: findBinaryOnPath('kilo', env),
+  };
+
+  const opts = { env, dryRun, noPull };
+  const results = [
+    syncClaudeCode(bins.claude, home, version, commitSha, opts),
+    syncCodex(bins.codex, home, version, opts),
+    syncGrok(bins.grok, home, version, commitSha, opts),
+    syncAntigravity(bins.agy, home, version, opts),
+    syncGeminiCli(bins.gemini, home, version, opts),
+    syncCopilotCli(bins.copilot, home, version, opts),
+    syncPi(bins, home, version, opts),
+    syncOpenCode(bins, home, version, opts),
+  ];
+
+  return {
+    pluginId: PLUGIN_ID,
+    repoSlug: REPO_SLUG,
+    version,
+    platform: `${process.platform} (${os.arch()})`,
+    dryRun,
+    noPull,
+    results,
+  };
+}
+
+function formatSyncReport(report) {
+  const lines = [
+    `MeasureUp (Delta Dana / Delta Dave) Hermetic 8-Harness Installer (v${report.version} · ${report.platform}${report.dryRun ? ' · DRY RUN' : ''})`,
+    '─'.repeat(92),
+  ];
+  for (const r of report.results || []) {
+    const icon = r.detected ? '✓' : '○';
+    const name = String(r.harness || '').padEnd(22, ' ');
+    lines.push(`  ${icon} ${name} : ${r.action}`);
+  }
+  lines.push('─'.repeat(92));
+  const detectedCount = (report.results || []).filter((r) => r.detected).length;
+  lines.push(
+    `  Harnesses synced : ${detectedCount} / ${(report.results || []).length} compatible AI coding harnesses detected`
+  );
+  return lines.join('\n');
+}
+
+function printHelp() {
+  process.stdout.write(
+    [
+      'MeasureUp (Delta Dana / Delta Dave) Cross-Platform Hermetic 8-Harness Installer',
+      '',
+      'Usage:',
+      '  node scripts/install-all.js [options]',
+      '',
+      'Options:',
+      '  --dry-run   Preview detected harnesses and sync actions without writing files',
+      '  --json      Emit machine-readable JSON sync report',
+      '  --no-pull   Skip remote git/CLI pull commands and sync local checkout only',
+      '  --help, -h  Show this help message',
+      '',
+    ].join('\n')
+  );
+}
+
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    printHelp();
+    process.exit(0);
+  }
+  const dryRun = args.includes('--dry-run');
+  const asJson = args.includes('--json');
+  const noPull = args.includes('--no-pull');
+
+  const report = syncAllHarnesses({ dryRun, noPull, pull: !noPull && !dryRun });
+  if (asJson) {
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  } else {
+    process.stdout.write(formatSyncReport(report) + '\n');
+  }
+}
+
+module.exports = {
+  PLUGIN_ID,
+  REPO_SLUG,
+  REPO_URL,
+  REPO_GIT_URL,
+  SYNC_ITEMS,
+  SAFE_PLUGIN_ID_RE,
+  findBinaryOnPath,
+  resolveCmdShim,
+  buildSafeSpawnSpec,
+  scrubChildEnv,
+  runCliSafe,
+  mergeGrokEnabledPluginsToml,
+  pruneSupersededCacheVersions,
+  syncAllHarnesses,
+  formatSyncReport,
+};
