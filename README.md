@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/logo.png">
-    <img src="assets/logo.png" width="180" alt="MeasureUp (Delta Dana / Delta Dave) — Data, Analytics & Unit Economics">
+    <img src="assets/logo.png" width="220" alt="MeasureUp (Delta Dana / Delta Dave) — Data, Analytics & Unit Economics">
   </picture>
 </p>
 
@@ -33,9 +33,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/hero.png">
-    <img src="assets/hero.png" width="880" alt="MeasureUp Dual-Adaptive Hero: Delta Dana and Delta Dave">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dual-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/hero-dual.png">
+    <img src="assets/hero-dual.png" width="880" alt="MeasureUp Dual-Persona Hero Portraits: Delta Dave and Delta Dana">
   </picture>
 </p>
 
@@ -46,7 +46,7 @@
 
 | **Delta Dana** (`/measureup persona dana` · Default) | **Delta Dave** (`/measureup persona dave` · Companion) |
 | :---: | :---: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/dana-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/dana.png"><img src="assets/dana.png" width="168" alt="Delta Dana Emblem"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/badge.png"><img src="assets/badge.png" width="380" alt="Delta Dana Badge"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal.png"><img src="assets/seal.png" width="168" alt="Delta Dana 3-Gate Verification Seal"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/dave.png"><img src="assets/dave.png" width="168" alt="Delta Dave Emblem"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/badge-dave.png"><img src="assets/badge-dave.png" width="380" alt="Delta Dave Badge"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal-dave.png"><img src="assets/seal-dave.png" width="168" alt="Delta Dave 3-Gate Verification Seal"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/dana-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/dana.png"><img src="assets/dana.png" width="200" alt="Delta Dana Portrait"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/badge.png"><img src="assets/badge.png" width="380" alt="Delta Dana Badge"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal.png"><img src="assets/seal.png" width="168" alt="Delta Dana 3-Gate Verification Seal"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/dave.png"><img src="assets/dave.png" width="200" alt="Delta Dave Portrait"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/badge-dave.png"><img src="assets/badge-dave.png" width="380" alt="Delta Dave Badge"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal-dave.png"><img src="assets/seal-dave.png" width="168" alt="Delta Dave 3-Gate Verification Seal"></picture> |
 
 ---
 
@@ -63,7 +63,7 @@ The core ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors 
 
 - **Dual Adaptive:** **Ledger Light** *(default — high-contrast editorial analytics paper & crisp rule lines)* ↔ **Terminal Slate Dark** *(low-glare midnight slate for late-night telemetry & experiment audits)*.
 - **House Harmony:** Pairs **Didot `C✦` / `Crew✦`** display typography with tabular monospace figures (`font-variant-numeric: tabular-nums`) so deltas, confidence intervals, and COGS margins align cleanly at a glance.
-- **Vendored Brand Kit (`assets/` + `favicon.ico`):** Generated deterministically by zero-dependency [`scripts/build-assets.js`](scripts/build-assets.js) (`npm run assets`) producing crisp SVGs, PNGs, multi-res `.ico`, and macOS `.icns` for **both Delta Dana (`dana`) and Delta Dave (`dave`)** across **Ledger Light** and **Terminal Slate Dark** (`logo`, `hero`, `dana`, `dave`, `badge`, `badge-dave`, `seal`, `seal-dave`, and `assets/icons/*`) matching the Founding 5 and Crew Persona Browser layout.
+- **Vendored Brand Kit (`assets/` + `favicon.ico`):** Pairs the approved Founding-5-style black-and-white comic-ink / halftone / die-cut sticker character portrait pack (`hero-dual`, `hero-dual-dark`, `hero`, `hero-dark`, `logo`, `logo-dark`, `dana`, `dana-dark`, `dana-sticker`, `dave`, `dave-dark`, `dave-sticker`, and `assets/icons/*`) with Dual Adaptive badges, 3-gate seals, multi-res `.ico`, and macOS `.icns` for **both Delta Dana (`dana`) and Delta Dave (`dave`)** matching the Founding 5 and Crew Persona Browser layout.
 
 ---
 
