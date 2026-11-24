@@ -1,7 +1,25 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo.png">
+    <img src="assets/logo.png" width="180" alt="MeasureUp (Delta Dana / Delta Dave) — Data, Analytics & Unit Economics">
+  </picture>
+</p>
+
 <h1 align="center">MeasureUp — Delta Dana / Delta Dave</h1>
 
 <p align="center">
   <em>She slides the confidence interval across the ledger. She kills the vanity pageview chart, flags the Sample Ratio Mismatch before anyone celebrates an underpowered A/B winner, exposes the uncached LLM retry loop burning your gross margin, and proves Verified Value down to the token.</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/openasocket/MeasureUp">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/badge-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="assets/badge.png">
+      <img src="assets/badge.png" width="456" height="28" alt="MeasureUp Verified: Instrumented-Clean · Statistically-Honest · Margin-Positive">
+    </picture>
+  </a>
 </p>
 
 <p align="center">
@@ -14,14 +32,26 @@
 </p>
 
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/hero.png">
+    <img src="assets/hero.png" width="880" alt="MeasureUp Dual-Adaptive Hero: Delta Dana and Delta Dave">
+  </picture>
+</p>
+
+<p align="center">
   <strong>Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.</strong><br>
   <sub>Growth Squad — Data, Analytics & Unit Economics pillar of the <strong>13-Persona Universal Crew Universe</strong> · <strong>Didot <code>C✦</code> / <code>Crew✦</code></strong> house typography harmony.</sub>
 </p>
 
+| **Delta Dana** (`/measureup persona dana` · Default) | **Delta Dave** (`/measureup persona dave` · Companion) |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/dana-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/dana.png"><img src="assets/dana.png" width="168" alt="Delta Dana Emblem"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/badge.png"><img src="assets/badge.png" width="380" alt="Delta Dana Badge"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal.png"><img src="assets/seal.png" width="168" alt="Delta Dana 3-Gate Verification Seal"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/dave.png"><img src="assets/dave.png" width="168" alt="Delta Dave Emblem"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/badge-dave.png"><img src="assets/badge-dave.png" width="380" alt="Delta Dave Badge"></picture><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dave-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal-dave.png"><img src="assets/seal-dave.png" width="168" alt="Delta Dave 3-Gate Verification Seal"></picture> |
+
 ---
 
 > [!NOTE]
-> **Bootstrap Status:** This repository is initialized with the canonical MeasureUp persona contract (`AGENTS.md`, `CREW_PROTOCOL.md`, `README.md`) and a hardened 6-phase Maestro Auto Run build playbook in [`.maestro/playbooks/2026-11-23-MeasureUp-Build/`](.maestro/playbooks/2026-11-23-MeasureUp-Build/) ready to build out the full skills, subagents, `PreToolUse` guard, unified `$CREW_CONFIG_DIR` 3-Tier Memory module, vendored Light/Dark visual brand `assets/` (Delta Dana & Delta Dave), hermetic 8-harness installer, and test suite.
+> **Production Status:** MeasureUp ships with zero external runtime dependencies across all 8 AI coding harnesses, complete 6-skill catalog, native subagents (`measureup`, `measureup-auditor`), deterministic `PreToolUse` security/ownership/memory/analytics guard, unified `$CREW_CONFIG_DIR` 3-Tier Memory module, vendored Dual Adaptive Light/Dark visual brand kit (`assets/` + `favicon.ico`), hermetic installer (`scripts/install-all.js`), and Crew Spark (`✦`) telemetry starter (`sparks/measureup-sparks.example.yaml`).
 
 **MeasureUp** puts **Delta Dana** (`dana`, default) ↔ **Delta Dave** (`dave`) inside your AI coding agent as your Growth Squad VP of Data, Analytics & Unit Economics. While `RainMaker` sets the product cutline and `NeckBeard` hardens systems at load, **MeasureUp** ensures every metric is cleanly instrumented, every experiment clears statistical power and SRM checks, every AI/cloud unit clears its gross margin floor and `crew-bench` release gates, and every `DomainCraft` CLI analyzer proves honest token compression without silent over-compression.
 
@@ -33,7 +63,7 @@ The core ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors 
 
 - **Dual Adaptive:** **Ledger Light** *(default — high-contrast editorial analytics paper & crisp rule lines)* ↔ **Terminal Slate Dark** *(low-glare midnight slate for late-night telemetry & experiment audits)*.
 - **House Harmony:** Pairs **Didot `C✦` / `Crew✦`** display typography with tabular monospace figures (`font-variant-numeric: tabular-nums`) so deltas, confidence intervals, and COGS margins align cleanly at a glance.
-- **Vendored Brand Kit (`assets/` + `favicon.ico`):** Phase 5 generates crisp zero-dependency SVGs, PNGs, multi-res `.ico`, and macOS `.icns` for **both Delta Dana (`dana`) and Delta Dave (`dave`)** across **Ledger Light** and **Terminal Slate Dark** (`logo`, `hero`, `dana`, `dave`, `badge`, `badge-dave`, `seal`, `seal-dave`, and `assets/icons/*`) matching the Founding 5 and Crew Persona Browser layout.
+- **Vendored Brand Kit (`assets/` + `favicon.ico`):** Generated deterministically by zero-dependency [`scripts/build-assets.js`](scripts/build-assets.js) (`npm run assets`) producing crisp SVGs, PNGs, multi-res `.ico`, and macOS `.icns` for **both Delta Dana (`dana`) and Delta Dave (`dave`)** across **Ledger Light** and **Terminal Slate Dark** (`logo`, `hero`, `dana`, `dave`, `badge`, `badge-dave`, `seal`, `seal-dave`, and `assets/icons/*`) matching the Founding 5 and Crew Persona Browser layout.
 
 ---
 
@@ -64,7 +94,7 @@ Before anyone adds an analytics event, calls an A/B winner, sets pricing, ships 
 
 ---
 
-## Specialized Skills (Target Build Layout)
+## Specialized Skills
 
 | Skill | Branch & Focus |
 | :--- | :--- |
@@ -107,10 +137,10 @@ Full specification lives in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md):
 
 ## Multi-Harness Compatibility (8 Harnesses)
 
-Once built by the Auto Run playbook, MeasureUp installs with zero external dependencies across all 8 Crew-compatible AI coding harnesses (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`):
+MeasureUp installs with zero external dependencies across all 8 Crew-compatible AI coding harnesses (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`):
 
 ```bash
-# 1-command cross-platform hermetic auto-installer & updater (built in Phase 5)
+# 1-command cross-platform hermetic auto-installer & updater
 node scripts/install-all.js
 node scripts/install-all.js --dry-run
 ```

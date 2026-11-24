@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="MeasureUp — Delta Dana and Delta Dave Hero (Ledger Light)">
+  <title>MeasureUp — Delta Dana / Delta Dave (Ledger Light)</title>
+  <defs>
+    <linearGradient id="hero-bg-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="1196" height="416" rx="28" fill="url(#hero-bg-light)" stroke="#CBD5E1" stroke-width="3"/>
+  <g stroke="#CBD5E1" stroke-opacity="0.52" stroke-width="1">
+    <line x1="40" y1="16" x2="40" y2="404"/>
+    <line x1="80" y1="16" x2="80" y2="404"/>
+    <line x1="120" y1="16" x2="120" y2="404"/>
+    <line x1="160" y1="16" x2="160" y2="404"/>
+    <line x1="200" y1="16" x2="200" y2="404"/>
+    <line x1="240" y1="16" x2="240" y2="404"/>
+    <line x1="280" y1="16" x2="280" y2="404"/>
+    <line x1="320" y1="16" x2="320" y2="404"/>
+    <line x1="360" y1="16" x2="360" y2="404"/>
+    <line x1="400" y1="16" x2="400" y2="404"/>
+    <line x1="440" y1="16" x2="440" y2="404"/>
+    <line x1="480" y1="16" x2="480" y2="404"/>
+    <line x1="520" y1="16" x2="520" y2="404"/>
+    <line x1="560" y1="16" x2="560" y2="404"/>
+    <line x1="600" y1="16" x2="600" y2="404"/>
+    <line x1="640" y1="16" x2="640" y2="404"/>
+    <line x1="680" y1="16" x2="680" y2="404"/>
+    <line x1="720" y1="16" x2="720" y2="404"/>
+    <line x1="760" y1="16" x2="760" y2="404"/>
+    <line x1="800" y1="16" x2="800" y2="404"/>
+    <line x1="840" y1="16" x2="840" y2="404"/>
+    <line x1="880" y1="16" x2="880" y2="404"/>
+    <line x1="920" y1="16" x2="920" y2="404"/>
+    <line x1="960" y1="16" x2="960" y2="404"/>
+    <line x1="1000" y1="16" x2="1000" y2="404"/>
+    <line x1="1040" y1="16" x2="1040" y2="404"/>
+    <line x1="1080" y1="16" x2="1080" y2="404"/>
+    <line x1="1120" y1="16" x2="1120" y2="404"/>
+    <line x1="1160" y1="16" x2="1160" y2="404"/>
+    <line x1="16" y1="40" x2="1184" y2="40"/>
+    <line x1="16" y1="80" x2="1184" y2="80"/>
+    <line x1="16" y1="120" x2="1184" y2="120"/>
+    <line x1="16" y1="160" x2="1184" y2="160"/>
+    <line x1="16" y1="200" x2="1184" y2="200"/>
+    <line x1="16" y1="240" x2="1184" y2="240"/>
+    <line x1="16" y1="280" x2="1184" y2="280"/>
+    <line x1="16" y1="320" x2="1184" y2="320"/>
+    <line x1="16" y1="360" x2="1184" y2="360"/>
+    <line x1="16" y1="400" x2="1184" y2="400"/>
+  </g>
+  <rect x="36" y="24" width="560" height="6" rx="3" fill="#0F766E"/>
+  <rect x="604" y="24" width="560" height="6" rx="3" fill="#3730A3"/>
+  <!-- Delta Dana Emblem Panel -->
+  <rect x="46" y="60" width="250" height="300" rx="22" fill="#FFFFFF" fill-opacity="0.95" stroke="#CBD5E1" stroke-width="2"/>
+  <path d="M171.0 121.5 L226.1 220.8 L115.9 220.8 Z M167.6 146.7 L202.3 209.9 L132.3 209.9 Z" fill="#0F766E" fill-rule="evenodd"/>
+  <path d="M221.0 116.9 C223.9 131.3 227.7 135.1 241.1 138.0 C227.7 140.9 223.9 144.7 221.0 159.1 C218.1 144.7 214.3 140.9 200.9 138.0 C214.3 135.1 218.1 131.3 221.0 116.9 Z" fill="#0284C7"/>
+  <line x1="116" y1="244" x2="226" y2="244" stroke="#0284C7" stroke-width="5" stroke-linecap="round"/>
+  <line x1="116" y1="234" x2="116" y2="254" stroke="#0F766E" stroke-width="4" stroke-linecap="round"/>
+  <line x1="226" y1="234" x2="226" y2="254" stroke="#0284C7" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="179" cy="244" r="7" fill="#0F766E"/>
+  <text x="171" y="302" text-anchor="middle" fill="#0F172A" font-family="Didot, Georgia, serif" font-size="22" font-weight="700">Delta Dana</text>
+  <text x="171" y="328" text-anchor="middle" fill="#475569" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="1">DEFAULT · CI CALIPER</text>
+  <!-- Delta Dave Emblem Panel -->
+  <rect x="904" y="60" width="250" height="300" rx="22" fill="#FFFFFF" fill-opacity="0.95" stroke="#CBD5E1" stroke-width="2"/>
+  <path d="M1029.0 121.5 L1084.1 220.8 L973.9 220.8 Z M1025.6 146.7 L1060.3 209.9 L990.3 209.9 Z" fill="#3730A3" fill-rule="evenodd"/>
+  <path d="M1079.0 116.9 C1081.9 131.3 1085.7 135.1 1099.1 138.0 C1085.7 140.9 1081.9 144.7 1079.0 159.1 C1076.1 144.7 1072.3 140.9 1058.9 138.0 C1072.3 135.1 1076.1 131.3 1079.0 116.9 Z" fill="#0284C7"/>
+  <line x1="974" y1="244" x2="1084" y2="244" stroke="#0F172A" stroke-width="5" stroke-linecap="round"/>
+  <rect x="970" y="232" width="28" height="8" rx="3" fill="#3730A3"/>
+  <rect x="1060" y="232" width="28" height="8" rx="3" fill="#0284C7"/>
+  <polygon points="1029,246 1039,260 1019,260" fill="#3730A3"/>
+  <text x="1029" y="302" text-anchor="middle" fill="#0F172A" font-family="Didot, Georgia, serif" font-size="22" font-weight="700">Delta Dave</text>
+  <text x="1029" y="328" text-anchor="middle" fill="#475569" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="1">COMPANION · SRM BAR</text>
+  <!-- Center Editorial Lockup -->
+  <text x="600" y="88" text-anchor="middle" fill="#0284C7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2.4">CREW UNIVERSE · GROWTH SQUAD</text>
+  <text x="586" y="164" text-anchor="middle" fill="#0F172A" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="68" font-weight="700" letter-spacing="1">MeasureUp</text>
+  <path d="M788.0 111.5 C790.3 122.8 793.3 125.8 803.8 128.0 C793.3 130.3 790.3 133.3 788.0 144.5 C785.8 133.3 782.8 130.3 772.3 128.0 C782.8 125.8 785.8 122.8 788.0 111.5 Z" fill="#0284C7"/>
+  <text x="600" y="204" text-anchor="middle" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600">Data, Analytics &amp; Unit Economics — Proving Verified Value</text>
+  <line x1="340" y1="228" x2="860" y2="228" stroke="#CBD5E1" stroke-width="1.5"/>
+  <!-- 3 Non-Negotiable Gates -->
+  <rect x="360" y="246" width="480" height="30" rx="15" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.8"/>
+  <circle cx="382" cy="261" r="5" fill="#0F766E"/>
+  <text x="606" y="266" text-anchor="middle" fill="#0F172A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">INSTRUMENTED-CLEAN · ZERO PII / CUI / PHI / PAN</text>
+  <rect x="360" y="286" width="480" height="30" rx="15" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.8"/>
+  <circle cx="382" cy="301" r="5" fill="#0284C7"/>
+  <text x="606" y="306" text-anchor="middle" fill="#0F172A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">STATISTICALLY-HONEST · SRM P&gt;=0.01 · 95% CI · IQR</text>
+  <rect x="360" y="326" width="480" height="30" rx="15" fill="#FFFFFF" stroke="#3730A3" stroke-width="1.8"/>
+  <circle cx="382" cy="341" r="5" fill="#3730A3"/>
+  <text x="606" y="346" text-anchor="middle" fill="#0F172A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">MARGIN-POSITIVE · VV/$ · CREW-BENCH · INV-DC-03</text>
+  <text x="600" y="388" text-anchor="middle" fill="#475569" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="1.2">DUAL ADAPTIVE · LEDGER LIGHT / TERMINAL SLATE DARK · DIDOT C✦ HARMONY</text>
+</svg>
