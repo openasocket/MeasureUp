@@ -8,9 +8,9 @@
   <img src="https://img.shields.io/badge/gates-Instrumented--Clean%20%C2%B7%20Statistically--Honest%20%C2%B7%20Margin--Positive-0f766e?style=flat-square&labelColor=0f172a" alt="3 Gates: Instrumented-Clean, Statistically-Honest, Margin-Positive">
   <img src="https://img.shields.io/badge/persona-Delta%20Dana%20%E2%86%94%20Delta%20Dave-1e293b?style=flat-square&labelColor=0f172a" alt="Delta Dana / Delta Dave">
   <img src="https://img.shields.io/badge/theme-Dual%20Adaptive%20(Ledger%20Light%20%2F%20Terminal%20Slate%20Dark)-334155?style=flat-square&labelColor=0f172a" alt="Dual Adaptive Ledger Light / Terminal Slate Dark">
-  <img src="https://img.shields.io/badge/economics-VV%20%26%20DomainCraft%20Compression%20Telemetry-0284c7?style=flat-square&labelColor=0f172a" alt="VV and DomainCraft Compression Telemetry">
+  <img src="https://img.shields.io/badge/economics-VV%20%C2%B7%20crew--bench%20%C2%B7%20DomainCraft%20Compression-0284c7?style=flat-square&labelColor=0f172a" alt="VV, crew-bench, and DomainCraft Compression Telemetry">
   <img src="https://img.shields.io/badge/automation-Crew%20Spark%20%E2%9C%A6%20(.crew%2Fsparks.yaml)-7c3aed?style=flat-square&labelColor=0f172a" alt="Crew Spark">
-  <img src="https://img.shields.io/badge/store-.measureup.json%20%C2%B7%203--Tier%20Memory-0f766e?style=flat-square&labelColor=0f172a" alt="Single-Owner Store and 3-Tier Memory">
+  <img src="https://img.shields.io/badge/memory-Unified%20%24CREW__CONFIG__DIR%203--Tier-0f766e?style=flat-square&labelColor=0f172a" alt="Unified CREW_CONFIG_DIR 3-Tier Memory">
 </p>
 
 <p align="center">
@@ -21,34 +21,35 @@
 ---
 
 > [!NOTE]
-> **Bootstrap Status:** This repository is initialized with the canonical MeasureUp persona contract (`AGENTS.md`, `CREW_PROTOCOL.md`, `README.md`) and a self-contained 6-phase Maestro Auto Run build playbook in [`.maestro/playbooks/2026-11-23-MeasureUp-Build/`](.maestro/playbooks/2026-11-23-MeasureUp-Build/) ready to build out the full skills, subagents, `PreToolUse` guard, 3-Tier Memory module, 8-harness installer, and test suite.
+> **Bootstrap Status:** This repository is initialized with the canonical MeasureUp persona contract (`AGENTS.md`, `CREW_PROTOCOL.md`, `README.md`) and a hardened 6-phase Maestro Auto Run build playbook in [`.maestro/playbooks/2026-11-23-MeasureUp-Build/`](.maestro/playbooks/2026-11-23-MeasureUp-Build/) ready to build out the full skills, subagents, `PreToolUse` guard, unified `$CREW_CONFIG_DIR` 3-Tier Memory module, vendored Light/Dark visual brand `assets/` (Delta Dana & Delta Dave), hermetic 8-harness installer, and test suite.
 
-**MeasureUp** puts **Delta Dana** (`dana`, default) $\leftrightarrow$ **Delta Dave** (`dave`) inside your AI coding agent as your Growth Squad VP of Data, Analytics & Unit Economics. While `RainMaker` sets the product cutline and `NeckBeard` hardens systems at load, **MeasureUp** ensures every metric is cleanly instrumented, every experiment clears statistical power and SRM checks, every AI/cloud unit clears its gross margin floor, and every `DomainCraft` CLI analyzer proves honest token compression without silent over-compression.
+**MeasureUp** puts **Delta Dana** (`dana`, default) ↔ **Delta Dave** (`dave`) inside your AI coding agent as your Growth Squad VP of Data, Analytics & Unit Economics. While `RainMaker` sets the product cutline and `NeckBeard` hardens systems at load, **MeasureUp** ensures every metric is cleanly instrumented, every experiment clears statistical power and SRM checks, every AI/cloud unit clears its gross margin floor and `crew-bench` release gates, and every `DomainCraft` CLI analyzer proves honest token compression without silent over-compression.
 
 The core ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors `skills/measureup/SKILL.md` identically.
 
 ---
 
-## Visual Theme Posture
+## Visual Theme Posture & Brand Assets
 
-- **Dual Adaptive:** **Ledger Light** *(default — high-contrast editorial analytics paper & crisp rule lines)* $\leftrightarrow$ **Terminal Slate Dark** *(low-glare midnight slate for late-night telemetry & experiment audits)*.
+- **Dual Adaptive:** **Ledger Light** *(default — high-contrast editorial analytics paper & crisp rule lines)* ↔ **Terminal Slate Dark** *(low-glare midnight slate for late-night telemetry & experiment audits)*.
 - **House Harmony:** Pairs **Didot `C✦` / `Crew✦`** display typography with tabular monospace figures (`font-variant-numeric: tabular-nums`) so deltas, confidence intervals, and COGS margins align cleanly at a glance.
+- **Vendored Brand Kit (`assets/` + `favicon.ico`):** Phase 5 generates crisp zero-dependency SVGs, PNGs, multi-res `.ico`, and macOS `.icns` for **both Delta Dana (`dana`) and Delta Dave (`dave`)** across **Ledger Light** and **Terminal Slate Dark** (`logo`, `hero`, `dana`, `dave`, `badge`, `badge-dave`, `seal`, `seal-dave`, and `assets/icons/*`) matching the Founding 5 and Crew Persona Browser layout.
 
 ---
 
 ## How MeasureUp Works
 
-Before anyone adds an analytics event, calls an A/B winner, sets pricing, or deploys an LLM/agent loop, **MeasureUp** reads `.measureup.json`, `.rainmaker.json`, `.neckbeard.json`, `.ai-audit/` provenance, and `DomainCraft` tool telemetry, and asks **four framing questions**:
+Before anyone adds an analytics event, calls an A/B winner, sets pricing, ships a `crew-bench` release, or deploys an LLM/agent loop, **MeasureUp** reads `.measureup.json`, `.rainmaker.json`, `.neckbeard.json`, `.ai-audit/` provenance, and `DomainCraft` / `crew-bench` telemetry, and asks **four framing questions**:
 
 1. **Decision & Taxonomy:** What concrete decision changes from this metric, and is the event schema typed, idempotent, deduplicated, and free of PII/CUI/PHI/PCI PAN?
-2. **Statistical Rigor:** What are the pre-registered hypothesis, MDE, required sample size per arm, confidence intervals, and Sample Ratio Mismatch (`SRM`) checks?
-3. **True Unit Economics:** What is the full per-unit / per-tenant / per-ship LLM + cloud COGS (fresh input, cache read/write, reasoning/output tokens, retries, cloud egress), and does it clear the gross margin floor?
-4. **Compression & Verified Value:** What **Verified Value (`VV/$` and `VV/1M tok`)** was delivered, and for `DomainCraft` CLI analyzers, what is `raw_bytes -> tokens_emitted` compression and `--detail` drill-down rate (`<= 40%` per `INV-DC-03`)?
+2. **Statistical Rigor:** What are the pre-registered hypothesis, MDE, required sample size per arm, paired median + IQR variance, 95% confidence intervals, and Sample Ratio Mismatch (`SRM`) checks?
+3. **True Unit Economics:** What is the full per-unit / per-tenant / per-Verified-Ship (`$/Ship`) LLM + cloud COGS (fresh input, cache read/write, reasoning/output tokens, retries, cloud egress), and does it clear the gross margin floor and `crew-bench` Tier 1 `<= 1.40x` overhead cap?
+4. **Compression & Verified Value:** What **Verified Value (`VV/$` and `VV/1M tok`)** was delivered, and for `DomainCraft` CLI analyzers, what is `raw_bytes -> tokens_emitted` compression, `--detail` drill-down rate (`<= 40%`), and `INV-DC-03` `1–3%` stratified deep-audit sampling?
 
 ### The 5-Rung Evidence & Unit-Economics Ladder
 
 1. *Does this metric change a decision?* If not, cut the event and dashboard tile.
-2. *Can we compute it deterministically at `$0.00/token`?* Push aggregation, SRM math, cohort joins, and drift checks into compiled/local code instead of LLM context windows.
+2. *Can we compute it deterministically at `$0.00/token`?* Push aggregation, SRM math, cohort joins, `crew-bench` scoring, and drift checks into compiled/local code instead of LLM context windows.
 3. *Is the denominator and cohort clean?* Replace cumulative vanity totals with time-bounded activation, retention cohorts, and median + IQR variance.
 4. *Is the experiment powered and balanced?* Require pre-computed sample size, 95% confidence intervals, and passing SRM (`p >= 0.01`) before calling a lift.
 5. *Otherwise:* commit the minimal typed schema, honest confidence bounds, gross margin floor, and `DomainCraft` compression baseline into `.measureup.json`.
@@ -57,9 +58,9 @@ Before anyone adds an analytics event, calls an A/B winner, sets pricing, or dep
 
 | Gate | What It Enforces | Pushback / Failure Trigger |
 | :--- | :--- | :--- |
-| **`Instrumented-Clean`** | Typed event taxonomy, schema version, idempotency keys, verified firing paths, and zero raw secrets/PII/CUI/PHI/PAN. | Unversioned events, silent drops, double-counted conversions, or sensitive fields in telemetry payloads. |
-| **`Statistically-Honest`** | Pre-registered hypothesis, power/MDE sample floor, two-sided 95% CIs, SRM check (`p >= 0.01`), and cohort integrity. | Underpowered A/B "winners", early-peeking p-hacking, SRM imbalance, or vanity blended averages hiding churn. |
-| **`Margin-Positive`** | Full LLM + cloud COGS accounting, gross margin floor enforcement, `VV/$` + `VV/1M tok` tracking, and `DomainCraft` compression/drill-down monitoring. | Negative-margin LLM/cloud loops, untracked retry storms, chatty tools exceeding `max_stdout_tokens`, or `--detail` drill-down rates `> 40%` (over-compression). |
+| **`Instrumented-Clean`** | Typed event taxonomy, schema version, idempotency keys, verified firing paths, and zero raw secrets/PII/CUI/PHI/PAN. | Unversioned events, silent drops, double-counted conversions, or sensitive fields in telemetry payloads (`severity=hard-block`). |
+| **`Statistically-Honest`** | Pre-registered hypothesis, power/MDE sample floor, two-sided 95% CIs, median + IQR variance, SRM check (`p >= 0.01`), and cohort integrity. | Underpowered A/B "winners", early-peeking p-hacking, SRM imbalance, or vanity blended averages hiding churn. |
+| **`Margin-Positive`** | Full LLM + cloud COGS accounting, gross margin floor enforcement, `crew-bench` release gates (`Security 100%`, `First-Pass <= 5% drop`, `Tier 1 <= 1.40x`, `$/Ship <= 15% regression`), `VV/$` + `VV/1M tok` tracking, and `DomainCraft` compression/drill-down + `INV-DC-03` sampling. | Negative-margin LLM/cloud loops, untracked retry storms, chatty tools exceeding `max_stdout_tokens`, `--detail` drill-down rates `> 40%`, or missing `1–3%` audit sampling. |
 
 ---
 
@@ -69,31 +70,38 @@ Before anyone adds an analytics event, calls an A/B winner, sets pricing, or dep
 | :--- | :--- |
 | `measureup` | Core 4 Framing Questions, 5-Rung Evidence Ladder, and 3 Gates (`Instrumented-Clean · Statistically-Honest · Margin-Positive`) across `lite`, `full`, `paranoid`, and `off`. |
 | `measureup-track` | **Branch 1 — Instrumentation & Taxonomy:** Event schema validation, idempotency, deduplication, PII/CUI/PHI/PAN hygiene, and broken-tracking audits. |
-| `measureup-experiment` | **Branch 2 — Statistical Rigor & Cohorts:** Sample size/MDE power math, two-proportion z-test + 95% CIs, chi-square SRM detection, and retention cohort teardowns. |
-| `measureup-economics` | **Branch 3 — Unit Economics, `VV` & Compression:** LLM + cloud COGS modeling, gross margin floor checks, `VV/$` & `VV/1M tok` attribution (`.ai-audit/` PRISM), and `DomainCraft` `ToolBroker` token-compression / `<= 40%` drill-down audits. |
-| `measureup-report` | Emits canonical `[MEASUREUP-METRIC id=... gate=... margin=... vv_yield=... compression=...]` wire envelopes and `Crew Spark (✦)` `.crew/sparks.yaml` telemetry alerts. |
-| `measureup-memory` | Manages 3-Tier Memory (`preferences`, `insights`, `learned-skills`, `dead-ends`) with `Pin · Edit · Forget · Reset`, Hard Compliance Compartment Wall, and Anti-Memory-Poisoning Gate. |
+| `measureup-experiment` | **Branch 2 — Statistical Rigor, Cohorts & `crew-bench` Inference:** Sample size/MDE power math, two-proportion z-test + 95% CIs, chi-square SRM detection, paired median + IQR variance, and retention cohort teardowns. |
+| `measureup-economics` | **Branch 3 — Unit Economics, `VV`, `crew-bench` Gates & `DomainCraft` Compression:** Full LLM + cloud COGS modeling, gross margin floors, `crew-bench` CI/CD release gating, `VV/$` & `VV/1M tok` (`.ai-audit/` PRISM), and `DomainCraft` `ToolBroker` compression / `<= 40%` drill-down / `INV-DC-03` audit sampling. |
+| `measureup-report` | Emits canonical `[MEASUREUP-METRIC]`, `[CREW-PUSHBACK id=... from=measureup severity=...]`, and `[CREW-SYNC]` wire envelopes, sanitized `< 4096B` LF-only `.rainmaker-inbox.jsonl` proposals, and `Crew Spark (✦)` `.crew/sparks.yaml` alerts. |
+| `measureup-memory` | Manages unified `$CREW_CONFIG_DIR` (`~/.config/crew`) 3-Tier Memory (`preferences`, `insights`, `learned-skills`, `dead-ends`, `grpo-signals.jsonl`) with `inspect · pin · edit · forget · reset`, Hard Compliance Compartment Wall (`enclaves/<id>/`), and Anti-Memory-Poisoning Gate. |
 
 ---
 
-## Single-Owner Store (`.measureup.json`), 3-Tier Memory & Wire Protocol
+## Single-Owner Store (`.measureup.json`), Unified 3-Tier Memory & Wire Protocol
 
 Full specification lives in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md):
 
-- **Single-Owner Store (`.measureup.json`):** Solely written by `MeasureUp` (`Delta Dana / Dave`), git-shared by default (`"shared": true`; toggle local-only via `/measureup share off`), strictly censored against secrets, URLs, hostnames, IPs, emails/PII, and local paths, with prompt digests capped at `<= 800` tokens.
-- **Lock-Free Crew Intake (`.rainmaker-inbox.jsonl`):** Appends out-of-scope tracking bugs, PII leaks, SRM failures, negative-margin loops, and over-compression alerts for `RainMaker` (`Value Val`) to triage.
-- **Canonical Wire Block (`[MEASUREUP-METRIC]`):**
+- **Single-Owner Store (`.measureup.json`):** Solely written by `MeasureUp` (`Delta Dana / Dave`), git-shared by default (`"shared": true`; toggle local-only via `/measureup share off`), strictly censored against secrets, URLs, hostnames, IPs, emails/PII, CUI/PHI/PAN, and local paths, with prompt digests capped at `<= 800` tokens. Read-only on `.ai-audit/` VIBES provenance, `.crew.json`, and all 12 sibling Crew stores.
+- **Lock-Free Crew Intake (`.rainmaker-inbox.jsonl`):** Appends sanitized `< 4096`-byte LF-only proposals for out-of-scope tracking bugs, PII leaks, SRM failures, negative-margin loops, `crew-bench` regressions, and over-compression alerts for `RainMaker` (`Value Val`) to triage.
+- **All 3 Interop Wire Envelopes (`[MEASUREUP-METRIC]`, `[CREW-PUSHBACK]`, `[CREW-SYNC]`):**
   ```text
   [MEASUREUP-METRIC id=MU-01 gate=PASS margin=83.97% vv_yield=2.34/$ compression=99.99%]
   Instrumentation: checkout_completed v2 verified idempotent (key=order_id), zero PII/PAN fields.
   Experiment: EXP-01 passed SRM (p=0.861) and power (n=410/405 >= 384/arm); lift +18.4% (95% CI [+6.2%, +30.6%]).
-  Economics & Compression: Gross margin 83.97% (floor 70.0%), VV/$ 2.34, finsec-recon 99.99% compression (15.0% drill-down <= 40%).
+  Economics & Compression: Gross margin 83.97% (floor 70.0%), VV/$ 2.34, crew-bench Tier 1 1.22x, finsec-recon 99.99% compression (15.0% drill-down <= 40%).
   ```
-- **3-Tier Memory Contract:**
-  - **Tier 1 (Agent-Local):** Bounded `preferences` (confidence + anti-rut decay), `insights` (`HYPERAGENT` causal tuples), `learned-skills` (human-editable Markdown playbooks), and `dead-ends` (`INV-15` failure hashes).
-  - **Tier 2 (Team / Enclave):** Hard **Compliance Compartment Wall** preventing regulated (`CMMC`/`FinSec`/`HIPAA`) memories from ever bleeding into commercial teams or global memory.
-  - **Tier 3 (Self-Improvement):** Deviation-driven injection (`<= 1,500–2,500` tok/turn), Training-Free GRPO passive scoring against verified outcomes, **Anti-Memory-Poisoning Gate (`Memory Write Authority`)** blocking untrusted payloads from mutating `preferences` or `learned-skills`, and human Memory Inspector (`Pin · Edit · Forget · Reset`).
-- **Automation via Crew Spark (`✦`):** Integrates declaratively through `.crew/sparks.yaml` and `crew spark` for zero-token pre-filter telemetry sweeps (`time.scheduled`, `file.changed`, `agent.completed`, `universe.sync`), waking `Delta Dana / Dave` only on anomalies or threshold breaches.
+  ```text
+  [CREW-PUSHBACK id=PB-MU-01 from=measureup severity=critical]
+  Executive Ask Challenged: Declare EXP-02 winner at n=62/arm while uncached retries drop gross margin to 41.2%.
+  Why the Crew Is Pushing Back: SRM failed (p=0.002), power is 24%, and unit margin sits 28.8 pts below the 70% floor.
+  Crew's Recommended Call: Fix randomization, collect n=384/arm, and enable caching + deterministic pre-filtering first.
+  Impact Delta: Protects 28.8 gross margin points and prevents a false-positive rollout.
+  ```
+- **Unified `$CREW_CONFIG_DIR` (`~/.config/crew`) 3-Tier Memory Contract:**
+  - **Tier 1 (Agent-Local):** `$CREW_CONFIG_DIR/memory/agents/measureup/{preferences.jsonl,insights.jsonl,learned-skills/<slug>.md,dead-ends.jsonl}` with unified `< 4096B` LF-only JSONL record envelopes.
+  - **Tier 2 (Team / Enclave):** `$CREW_CONFIG_DIR/memory/teams/<team-slug>/{canon-truth.json,causal-graph.jsonl}` plus a non-bypassable **Hard Compliance Compartment Wall** isolating regulated (`CMMC`/`FinSec`/`HIPAA`) memories inside `$CREW_CONFIG_DIR/enclaves/<enclave-id>/`.
+  - **Tier 3 (Self-Improvement):** Deviation-driven injection (`<= 1,500–2,500` tok/turn), Training-Free GRPO passive scoring (`grpo-signals.jsonl`), **Anti-Memory-Poisoning Gate (`Memory Write Authority`)** blocking untrusted payloads from mutating `preferences` or `learned-skills`, and `/measureup-memory` Inspector (`inspect · pin · edit · forget · reset`).
+- **Automation via Crew Spark (`✦`):** Integrates declaratively through `.crew/sparks.yaml` and `crew spark` (with optional `.maestro/cue.yaml` read-fallback compat) for zero-token pre-filter telemetry sweeps (`time.scheduled`, `file.changed`, `agent.completed`, `universe.sync`), waking `Delta Dana / Dave` only on anomalies or threshold breaches.
 
 ---
 
@@ -102,7 +110,7 @@ Full specification lives in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md):
 Once built by the Auto Run playbook, MeasureUp installs with zero external dependencies across all 8 Crew-compatible AI coding harnesses (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`):
 
 ```bash
-# 1-command cross-platform auto-installer & updater (built in Phase 5)
+# 1-command cross-platform hermetic auto-installer & updater (built in Phase 5)
 node scripts/install-all.js
 node scripts/install-all.js --dry-run
 ```
@@ -114,6 +122,8 @@ Per-harness install commands:
 - **Grok CLI:** `grok plugin install openasocket/MeasureUp --trust`
 - **Antigravity CLI:** `agy plugin install https://github.com/openasocket/MeasureUp`
 - **Gemini CLI:** `gemini extensions install https://github.com/openasocket/MeasureUp`
+- **Pi / Oh My Pi:** `pi install .` *(or `node scripts/install-all.js`)*
+- **OpenCode / Kilo Code:** `node scripts/install-all.js` *(syncs `.opencode/plugins/measureup.mjs`)*
 
 ---
 
@@ -124,8 +134,8 @@ Switch anytime with `/measureup`, `/delta`, `/dana`, `/dave`, `$measureup`, or `
 | Level | Behavior | PreToolUse Guard |
 | :--- | :--- | :--- |
 | `lite` | Executes the request and calls out the skipped statistical, tracking, or margin check in one line. | Off |
-| `full` *(default)* | Enforces all 4 Framing Questions, the 5-Rung Ladder, and the 3 Gates (`Instrumented-Clean · Statistically-Honest · Margin-Positive`). | Blocks hardcoded secrets, `.ai-audit/` tampering, uncensored/PII writes to `.measureup.json` or Crew stores, worker role mutations (`MEASUREUP_ROLE=worker`), and untrusted memory poisoning. |
-| `paranoid` *(alias: `ultra`)* | Zero-tolerance experiment power, SRM, PII-hygiene, and hard gross-margin-floor scrutiny. | All `full` blocks + refuses marking underpowered/SRM-failing experiments `"winner"`, refuses approving below-floor margin entries, and blocks unsafe shell/TLS bypasses. |
+| `full` *(default)* | Enforces all 4 Framing Questions, the 5-Rung Ladder, and the 3 Gates (`Instrumented-Clean · Statistically-Honest · Margin-Positive`). | Blocks hardcoded secrets, `.ai-audit/` & `.crew.json` tampering, sibling single-owner store mutations, uncensored/PII writes or `>= 4096B`/CRLF appends to `.measureup.json` / `.rainmaker-inbox.jsonl`, worker role mutations (`MEASUREUP_ROLE=worker`), Compliance Compartment Wall leaks, and untrusted `$CREW_CONFIG_DIR` memory poisoning. |
+| `paranoid` *(alias: `ultra`)* | Zero-tolerance experiment power, SRM, PII-hygiene, `crew-bench` gate, and hard gross-margin-floor scrutiny. | All `full` blocks + refuses marking underpowered/SRM-failing experiments `"winner"`, refuses approving below-floor margin entries, and blocks unsafe shell/TLS bypasses. |
 | `off` | Disables MeasureUp rules for the active session. | Off |
 
 Default persona is **Delta Dana** (`dana`); toggle anytime with `/measureup persona dave` or `/measureup persona dana`.
