@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "shared": true,
+  "persona": "dana",
+  "themePosture": "dual-adaptive-ledger-light",
+  "enclavePosture": "commercial",
+  "northStarMetric": "Weekly Verified Ships clearing Instrumented-Clean, Statistically-Honest, and Margin-Positive gates with positive VV/$ yield",
+  "marginFloorPct": 70.0,
+  "events": [
+    {
+      "name": "measureup_gate_evaluated",
+      "schemaVersion": 1,
+      "idempotencyKey": "evaluation_id",
+      "piiScrubbed": true,
+      "verified": true,
+      "ownerModule": "hooks/ledger"
+    },
+    {
+      "name": "measureup_experiment_checked",
+      "schemaVersion": 1,
+      "idempotencyKey": "experiment_run_id",
+      "piiScrubbed": true,
+      "verified": true,
+      "ownerModule": "hooks/ledger"
+    },
+    {
+      "name": "measureup_compression_audited",
+      "schemaVersion": 1,
+      "idempotencyKey": "audit_batch_id",
+      "piiScrubbed": true,
+      "verified": true,
+      "ownerModule": "hooks/ledger"
+    }
+  ],
+  "experiments": [
+    {
+      "id": "EXP-01",
+      "hypothesis": "Compact <= 800-token store digest reduces rework retries by >= 15% over raw JSON dumps",
+      "primaryMetric": "first_pass_ship_rate",
+      "mdeRelative": 0.15,
+      "alpha": 0.05,
+      "powerTarget": 0.80,
+      "requiredPerArm": 367,
+      "controlN": 410,
+      "treatmentN": 405,
+      "srmPValue": 0.860968,
+      "srmPassed": true,
+      "powerMet": true,
+      "liftPct": 19.78,
+      "ci95": [0.064244, 0.188571],
+      "medianControl": 0.64,
+      "iqrControl": 0.08,
+      "medianTreatment": 0.77,
+      "iqrTreatment": 0.06,
+      "status": "winner"
+    }
+  ],
+  "unitEconomics": {
+    "currency": "USD",
+    "revenuePerUnitUsd": 29.0,
+    "llmCogsPerUnitUsd": 3.4,
+    "cloudCogsPerUnitUsd": 1.25,
+    "grossMarginPct": 83.97,
+    "marginPositive": true,
+    "marginStatus": "approved",
+    "verifiedValueTotal": 42.5,
+    "totalSpendUsd": 18.2,
+    "vvPerDollar": 2.3352,
+    "vvPerMillionTokens": 12.8
+  },
+  "crewBench": {
+    "runsPerArm": 5,
+    "securitySurvivalPct": 100.0,
+    "firstPassShipRatePct": 92.0,
+    "costPerVerifiedShipUsd": 0.42,
+    "tier1ExpressOverheadX": 1.22,
+    "reworkMultiplier": 1.08,
+    "wallClockSpeedupX": 1.85,
+    "storeDigestTokens": 157,
+    "memoryRun1To5TokenDropPct": 24.5,
+    "gateStatus": "PASS"
+  },
+  "domainCraftCompression": [
+    {
+      "tool": "finsec-recon",
+      "rawBytesAnalyzed": 14889779,
+      "tokensEmitted": 180,
+      "maxStdoutTokens": 512,
+      "compressionPct": 99.99,
+      "invocations": 120,
+      "detailDrilldowns": 18,
+      "drilldownRatePct": 15.0,
+      "auditSampleRatePct": 2.5,
+      "overCompressed": false
+    }
+  ],
+  "vanityMetricsCut": [
+    "Cut cumulative raw pageviews card in favor of Day-7 cohort activation and retention",
+    "Replaced raw .measureup.json prompt dumps with <= 800-token deterministic digests",
+    "Eliminated uncached LLM summary loops via zero-token Crew Spark pre-filters"
+  ]
+}
