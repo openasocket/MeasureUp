@@ -116,6 +116,7 @@ test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored br
     '.claude-plugin/plugin.json',
     '.claude-plugin/marketplace.json',
     '.codex-plugin/plugin.json',
+    '.crew/sparks.example.yaml',
     '.github/copilot-instructions.md',
     '.github/plugin/plugin.json',
     '.grok-plugin/marketplace.json',
@@ -200,6 +201,12 @@ test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored br
   for (const rel of [...requiredFiles, ...svgAssets, ...pngAssets, ...icoAssets, ...icnsAssets]) {
     assert.equal(fs.existsSync(path.join(ROOT, rel)), true, `missing required file: ${rel}`);
   }
+
+  assert.equal(
+    readText('.crew/sparks.example.yaml'),
+    readText('sparks/measureup-sparks.example.yaml'),
+    '.crew/sparks.example.yaml must mirror sparks/measureup-sparks.example.yaml verbatim'
+  );
 
   // Verify PNG magic signature \x89PNG\r\n\x1a\n
   for (const rel of pngAssets) {
