@@ -10,7 +10,16 @@ const path = require('path');
 const { createHash } = require('crypto');
 const {
   CREW_PIPELINE_ORDER,
+  CORE_PERSONA_PRIORITIES,
+  CORE_PERSONA_IDS,
   CREW_STORE_FILES,
+  NON_CORE_MIN_PRIORITY,
+  MAX_DESCRIPTOR_BYTES,
+  PERSONA_ID_RE,
+  validatePersonaDescriptor,
+  loadRegisteredPersonas,
+  getDynamicPersonaRegistry,
+  getSiblingStoreFiles,
   detectCrewEnsemble,
   formatEnsembleRules,
 } = require('./ensemble');
@@ -377,7 +386,16 @@ module.exports = {
   emitDeny,
   rules,
   CREW_PIPELINE_ORDER,
+  CORE_PERSONA_PRIORITIES,
+  CORE_PERSONA_IDS,
   CREW_STORE_FILES,
+  NON_CORE_MIN_PRIORITY,
+  MAX_DESCRIPTOR_BYTES,
+  PERSONA_ID_RE,
+  validatePersonaDescriptor,
+  loadRegisteredPersonas,
+  getDynamicPersonaRegistry,
+  getSiblingStoreFiles,
   detectCrewEnsemble,
   formatEnsembleRules,
 };

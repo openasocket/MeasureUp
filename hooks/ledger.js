@@ -15,6 +15,7 @@ const {
   writeAtomic,
   CREW_PIPELINE_ORDER,
   CREW_STORE_FILES,
+  getDynamicPersonaRegistry,
 } = require('./lib');
 
 const MEASUREUP_FILE = '.measureup.json';
@@ -1475,14 +1476,16 @@ function writeLedger(root = process.cwd(), patch = {}, env = process.env) {
 
 // --- Crew Interop, Lock-Free Inbox & Canonical Wire Envelopes ---
 
-function readCrewPeerStores(root = process.cwd()) {
+function readCrewPeerStores(root = process.cwd(), env = process.env) {
   const resolvedRoot = path.resolve(root || process.cwd());
   const peers = {};
   const presentPeers = [];
+  const { peerOrder, storeFiles } = getDynamicPersonaRegistry(env);
 
-  for (const id of CREW_PIPELINE_ORDER) {
+  for (const id of peerOrder) {
     if (id === 'measureup') continue;
-    const fileName = CREW_STORE_FILES[id];
+    const fileName = storeFiles[id];
+    if (!fileName) continue;
     const fullPath = path.join(resolvedRoot, fileName);
     if (!fs.existsSync(fullPath)) continue;
     try {
@@ -1530,8 +1533,8 @@ function readCrewPeerStores(root = process.cwd()) {
   };
 }
 
-function formatCrewContext(root = process.cwd()) {
-  const { presentPeers, inboxPendingCount, inboxTotalCount } = readCrewPeerStores(root);
+function formatCrewContext(root = process.cwd(), env = process.env) {
+  const { presentPeers, inboxPendingCount, inboxTotalCount } = readCrewPeerStores(root, env);
   const parts = [];
   if (presentPeers.length > 0) {
     parts.push(`Crew Peers: ${presentPeers.join(', ')}`);
@@ -1684,7 +1687,7 @@ function formatLedgerContext(root = process.cwd(), env = process.env, options = 
   }
 
   if (options.isEnsembleLeader === true) {
-    const crewSummary = formatCrewContext(root);
+    const crewSummary = formatCrewContext(root, env);
     if (crewSummary) lines.push(crewSummary);
   }
 

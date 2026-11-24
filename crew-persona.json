@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "measureup",
+  "handle": "MeasureUp",
+  "version": "0.1.0",
+  "kind": "universal",
+  "squad": "growth",
+  "pipelinePriority": 120,
+  "storeFile": ".measureup.json",
+  "wireEnvelope": "[MEASUREUP-METRIC]",
+  "alterEgos": [
+    { "id": "dave", "name": "Delta Dave" },
+    { "id": "dana", "name": "Delta Dana" }
+  ],
+  "themePosture": "dual-adaptive",
+  "gates": [
+    "Instrumented-Clean",
+    "Statistically-Honest",
+    "Margin-Positive"
+  ],
+  "pushbackDomain": "Vanity metrics, underpowered A/B calls, unmeasured LLM/API COGS erosion, missing event instrumentation",
+  "skills": [
+    "measureup",
+    "measureup-track",
+    "measureup-experiment",
+    "measureup-economics",
+    "measureup-report",
+    "measureup-memory"
+  ],
+  "memoryNamespace": "memory/agents/measureup",
+  "enclaveAware": true,
+  "installerScript": "scripts/install-all.js"
+}
