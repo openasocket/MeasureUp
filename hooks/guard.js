@@ -474,6 +474,11 @@ function checkMeasureupEditFragment(tool, input, text, enforceStrictGates) {
     }
   }
 
+  const maxRndMatch = text.match(/"reviewLoopRoundsMax"\s*:\s*(-?\d+(?:\.\d+)?)/);
+  if (maxRndMatch && Number(maxRndMatch[1]) > 3) {
+    return `INV-LLM-07 violation: reviewLoopRoundsMax (${maxRndMatch[1]}) exceeds hard 3-round builder-reviewer cap`;
+  }
+
   if (/"gateStatus"\s*:\s*"PASS"/i.test(text)) {
     const secMatch = text.match(/"securitySurvivalPct"\s*:\s*(-?\d+(?:\.\d+)?)/);
     const tier1Match = text.match(/"tier1ExpressOverheadX"\s*:\s*(-?\d+(?:\.\d+)?)/);

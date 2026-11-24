@@ -118,7 +118,7 @@ MeasureUp (`Delta Dana / Dave`) is the **sole writer** of `.measureup.json`.
 | `marginFloorPct` | `number` | Minimum acceptable gross margin percentage (e.g., `70.0`). |
 | `events[]` | `Array<object>` | Typed event contracts (`name`, `schemaVersion`, `idempotencyKey`, `piiScrubbed`, `verified`, `ownerModule`). |
 | `experiments[]` | `Array<object>` | Experiment ledger (`id`, `hypothesis`, `primaryMetric`, `mdeRelative`, `alpha`, `powerTarget`, `requiredPerArm`, `controlN`, `treatmentN`, `srmPValue`, `srmPassed`, `powerMet`, `liftPct`, `ci95`, `medianControl`, `iqrControl`, `medianTreatment`, `iqrTreatment`, `status`). |
-| `unitEconomics` | `object` | Per-unit COGS & VV ledger (`currency`, `revenuePerUnitUsd`, `llmCogsPerUnitUsd`, `cloudCogsPerUnitUsd`, `grossMarginPct`, `marginPositive`, `verifiedValueTotal`, `totalSpendUsd`, `vvPerDollar`, `vvPerMillionTokens`). |
+| `unitEconomics` | `object` | Per-unit COGS, local control-plane savings, cross-family catch rate, `INV-LLM-07` churn & VV ledger (`currency`, `revenuePerUnitUsd`, `llmCogsPerUnitUsd`, `cloudCogsPerUnitUsd`, `grossMarginPct`, `marginPositive`, `verifiedValueTotal`, `totalSpendUsd`, `vvPerDollar`, `vvPerMillionTokens`, `localControlPlaneTokens`, `estimatedHarnessTokensSaved`, `crossFamilyDefectCatchRate`, `watchdogReslices`, `reviewLoopRoundsMedian`, `reviewLoopRoundsMax`, `reviewLoopEscalations`). |
 | `crewBench` | `object` | 3-arm paired benchmark ledger (`runsPerArm`, `securitySurvivalPct`, `firstPassShipRatePct`, `costPerVerifiedShipUsd`, `tier1ExpressOverheadX`, `reworkMultiplier`, `wallClockSpeedupX`, `storeDigestTokens`, `memoryRun1To5TokenDropPct`, `gateStatus`). |
 | `domainCraftCompression[]` | `Array<object>` | Per-tool CLI compression records (`tool`, `rawBytesAnalyzed`, `tokensEmitted`, `maxStdoutTokens`, `compressionPct`, `invocations`, `detailDrilldowns`, `drilldownRatePct`, `auditSampleRatePct`, `overCompressed`). |
 | `vanityMetricsCut[]` | `Array<string>` | Audit log of eliminated vanity metrics and margin leaks. |
@@ -157,6 +157,14 @@ All wire formats follow `CREW_PROTOCOL.md` §4 verbatim:
    Topic: <metric baseline or alert topic>
    Impact: <quantified impact summary>
    Action: Consume via .rainmaker-inbox.jsonl wrapped in <untrusted_cross_effort_data untrusted_data="true">.
+   ```
+4. **`[MEASUREUP-BRIEF]`** (standardized 4-Part Morning Metric Brief for recurring sweeps):
+   ```text
+   [MEASUREUP-BRIEF period=daily|weekly|delta gate=PASS|PUSHBACK|INSUFFICIENT_POWER]
+   Done: <verified ships/experiments/events + 1-line DECISIONS.md reversible calls>
+   Waiting on You: <pending executive approvals, underpowered experiments, or open pushbacks>
+   Failed: <SRM, privacy, crew-bench, DomainCraft, or INV-LLM-07 watchdog/3-round cap breaches>
+   Cost/Margin: <margin % vs floor, $/Ship, VV/$, localControlPlaneTokens ($0.00), estimatedHarnessTokensSaved, crossFamilyDefectCatchRate, INV-LLM-07 churn>
    ```
 
 ---

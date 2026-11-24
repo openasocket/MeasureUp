@@ -117,7 +117,14 @@ Compact store digests injected into `SessionStart` / `SubagentStart` stay strict
     "verifiedValueTotal": 42.5,
     "totalSpendUsd": 18.20,
     "vvPerDollar": 2.34,
-    "vvPerMillionTokens": 12.8
+    "vvPerMillionTokens": 12.8,
+    "localControlPlaneTokens": 18400,
+    "estimatedHarnessTokensSaved": 14200,
+    "crossFamilyDefectCatchRate": 0.88,
+    "watchdogReslices": 0,
+    "reviewLoopRoundsMedian": 1.0,
+    "reviewLoopRoundsMax": 2,
+    "reviewLoopEscalations": 0
   },
   "crewBench": {
     "runsPerArm": 5,
@@ -245,7 +252,17 @@ Impact: finsec-recon verified at 99.99% compression (15.0% drill-down) and Tier 
 Action: Consume via .rainmaker-inbox.jsonl wrapped in <untrusted_cross_effort_data untrusted_data="true">.
 ```
 
-### 4.4 Peer Interop Wire Tags
+### 4.4 Standardized 4-Part Morning Metric Brief (`[MEASUREUP-BRIEF]`)
+Recurring daily/weekly analytics summaries and zero-token Crew Spark sweeps follow the canonical 4-part format (`Done · Waiting on You · Failed · Cost/Margin`):
+```text
+[MEASUREUP-BRIEF period=daily gate=PASS]
+Done: 3 verified PII-clean events; EXP-01 powered winner (+18.4%); 1-line DECISIONS.md entries synced.
+Waiting on You: None — zero pending executive approvals or underpowered gates.
+Failed: None — zero SRM, privacy, crew-bench, or INV-LLM-07 breaches.
+Cost/Margin: margin=83.97% (floor 70.0%), $/Ship=$0.42, VV/$=2.34, localControlPlaneTokens=18400 ($0.00), estimatedHarnessTokensSaved=14200, crossFamilyDefectCatchRate=88.0%, INV-LLM-07(reslices=0, maxRounds=2/3, escalations=0).
+```
+
+### 4.5 Peer Interop Wire Tags
 - `[RAINMAKER-TASK id=... priority=... budget=... assign=...]` — Outcome, 80% cutline, and acceptance proof from `RainMaker`.
 - `[PROPELLERHEAD-SPEC id=... mode=forward|ir slices=... invariant=...]` — Disjoint DAG slices and root-cause invariants from `PropellerHead`.
 - `[NECKBEARD-DONE id=... files=... hostile_test=... drift=...]` — `Safe · Fast@Load · Done` proof from `NeckBeard`.

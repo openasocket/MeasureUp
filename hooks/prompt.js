@@ -28,6 +28,7 @@ const {
   formatCrewContext,
   formatLedgerContext,
   formatMetricEnvelope,
+  formatMorningBrief,
 } = require('./ledger');
 const {
   MEMORY_BUCKETS,
@@ -133,6 +134,7 @@ function parseCommand(prompt) {
     if (sub === 'economics') return { action: 'economics', value: '' };
     if (sub === 'compression') return { action: 'compression', value: '' };
     if (sub === 'bench') return { action: 'bench', value: '' };
+    if (sub === 'brief') return { action: 'brief', value: '' };
     if (sub === 'report') return { action: 'report', value: '' };
     if (sub === 'crew') return { action: 'crew' };
     if (sub === 'share') return { action: 'share', value: '' };
@@ -152,6 +154,7 @@ function parseCommand(prompt) {
   if (sub === 'economics') return { action: 'economics', value: tail };
   if (sub === 'compression') return { action: 'compression', value: tail };
   if (sub === 'bench') return { action: 'bench', value: tail };
+  if (sub === 'brief') return { action: 'brief', value: tail };
   if (sub === 'report') return { action: 'report', value: tail };
   if (sub === 'crew') return { action: 'crew' };
   if (sub === 'share') {
@@ -315,9 +318,11 @@ function handleSubcommand(cmd, cwd = process.cwd(), env = process.env) {
     const floor = (cfg && cfg.marginFloorPct) ?? 70.0;
     const vibes = readVibesPrismMetrics(cwd);
     const focus = cmd.value ? ` Focus: ${cmd.value}.` : '';
+    const cfPct = ((Number(ue.crossFamilyDefectCatchRate) || 0) * 100).toFixed(1);
     return (
       `MEASUREUP Margin-Positive Unit Economics:${focus}\n` +
       `Revenue/unit: $${Number(ue.revenuePerUnitUsd || 0).toFixed(2)} · LLM COGS: $${Number(ue.llmCogsPerUnitUsd || 0).toFixed(2)} · Cloud COGS: $${Number(ue.cloudCogsPerUnitUsd || 0).toFixed(2)} · Gross Margin: ${Number(ue.grossMarginPct || 0).toFixed(2)}% (floor ${Number(floor).toFixed(1)}%, ${ue.marginPositive ? 'PASS' : 'BELOW-FLOOR'})\n` +
+      `Control Plane & Review: localControlPlaneTokens=${ue.localControlPlaneTokens ?? 0} ($0.00) · estimatedHarnessTokensSaved=${ue.estimatedHarnessTokensSaved ?? 0} · crossFamilyDefectCatchRate=${cfPct}% · INV-LLM-07[reslices=${ue.watchdogReslices ?? 0}, maxRounds=${ue.reviewLoopRoundsMax ?? 0}/3, escalations=${ue.reviewLoopEscalations ?? 0}]\n` +
       `Verified Value: VV/$=${ue.vvPerDollar ?? 0}, VV/1Mtok=${ue.vvPerMillionTokens ?? 0}` +
       (vibes.present ? ` · VIBES PRISM (ro): ${vibes.verified}/${vibes.entries} verified, ${vibes.tokens_total} tok, $${vibes.cost_usd}` : '') +
       `\n\n${formatLedgerContext(cwd, env, digestOpts)}`
@@ -349,6 +354,52 @@ function handleSubcommand(cmd, cwd = process.cwd(), env = process.env) {
       `Gate: ${cb.gateStatus || 'PENDING'} · Runs/Arm: ${cb.runsPerArm ?? 0} · Security: ${cb.securitySurvivalPct ?? 100}% (req 100%) · First-Pass: ${cb.firstPassShipRatePct ?? 0}% · Tier 1 Overhead: ${cb.tier1ExpressOverheadX ?? 1}x (<= 1.40x) · $/Ship: $${cb.costPerVerifiedShipUsd ?? 0} · Store Digest: ${cb.storeDigestTokens ?? 0} tok (<= 800)\n\n` +
       formatLedgerContext(cwd, env, digestOpts)
     );
+  }
+
+  if (cmd.action === 'brief' || (cmd.action === 'report' && /^brief\b/i.test(String(cmd.value || '').trim()))) {
+    const cfg = readLedger(cwd, env);
+    const ue = (cfg && cfg.unitEconomics) || {};
+    const cb = (cfg && cfg.crewBench) || {};
+    const exps = (cfg && Array.isArray(cfg.experiments)) ? cfg.experiments : [];
+    const verifiedEvents = ((cfg && Array.isArray(cfg.events)) ? cfg.events : []).filter(
+      (e) => e.verified && e.piiScrubbed
+    ).length;
+    const winners = exps.filter((e) => e.status === 'winner').map((e) => `${e.id}(+${e.liftPct}%)`);
+    const waiting = exps
+      .filter((e) => e.status === 'underpowered' || e.status === 'running')
+      .map((e) => `${e.id}(${Math.min(e.controlN, e.treatmentN)}/${e.requiredPerArm})`);
+    const failed = [];
+    for (const e of exps) {
+      if (e.status === 'srm_failed' || e.srmPassed === false) failed.push(`${e.id}:SRM_FAIL(p=${e.srmPValue})`);
+    }
+    if (cfg && (ue.marginPositive === false || Number(ue.grossMarginPct || 0) < Number(cfg.marginFloorPct ?? 70))) {
+      failed.push(`margin=${ue.grossMarginPct ?? 0}%<${cfg.marginFloorPct ?? 70}%`);
+    }
+    if (cb.gateStatus === 'FAIL') failed.push('crew-bench=FAIL');
+    if (Number(ue.reviewLoopRoundsMax || 0) > 3) failed.push(`INV-LLM-07:maxRounds=${ue.reviewLoopRoundsMax}>3`);
+    const gate = failed.length > 0 ? 'PUSHBACK' : waiting.length > 0 ? 'INSUFFICIENT_POWER' : 'PASS';
+    const doneItems = [];
+    if (verifiedEvents > 0) doneItems.push(`${verifiedEvents} verified PII-clean events`);
+    if (winners.length > 0) doneItems.push(`powered winners: ${winners.join(', ')}`);
+    const periodRaw = cmd.action === 'brief'
+      ? String(cmd.value || 'daily').trim()
+      : String(cmd.value || '').replace(/^brief\s*/i, '').trim() || 'daily';
+    const brief = formatMorningBrief({
+      period: periodRaw || 'daily',
+      gate,
+      done: doneItems,
+      waitingOnYou: waiting,
+      failed,
+      unitEconomics: ue,
+      crewBench: cb,
+      marginFloorPct: (cfg && cfg.marginFloorPct) ?? 70.0,
+      metricVerified: (cfg && cfg.northStarMetric) || '4-Part Morning Metric Brief verified.',
+      vanityOrMarginLeakCut:
+        (cfg && Array.isArray(cfg.vanityMetricsCut) && cfg.vanityMetricsCut[0]) ||
+        'Delta-only brief — zero vanity totals emitted.',
+      proof: '.measureup.json deterministic check',
+    });
+    return `MEASUREUP 4-Part Morning Metric Brief:\n${brief}\n\n${formatLedgerContext(cwd, env, digestOpts)}`;
   }
 
   if (cmd.action === 'report') {
@@ -415,7 +466,7 @@ async function main() {
   if (cmd === 'unknown') {
     emitContext(
       'UserPromptSubmit',
-      `MEASUREUP: unknown command or level. Use lite, full, paranoid, ultra, off, persona dana|dave, northstar <text>, margin-floor <pct>, track, experiment, economics, compression, bench, report, crew, share on|off, or memory inspect|pin|edit|forget|reset. Level stays ${current}.`
+      `MEASUREUP: unknown command or level. Use lite, full, paranoid, ultra, off, persona dana|dave, northstar <text>, margin-floor <pct>, track, experiment, economics, compression, bench, brief, report, crew, share on|off, or memory inspect|pin|edit|forget|reset. Level stays ${current}.`
     );
     return;
   }

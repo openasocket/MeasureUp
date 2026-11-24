@@ -879,6 +879,17 @@ function evaluateUnitEconomics({
   verifiedValueTotal = 0,
   totalSpendUsd = 0,
   totalTokens = 0,
+  localControlPlaneTokens = 0,
+  estimatedHarnessTokensSaved = 0,
+  frontierUsdPerMillionTokens = null,
+  crossFamilyDefectsCaught = null,
+  totalReviewDefects = null,
+  crossFamilyDefectCatchRate = null,
+  watchdogReslices = 0,
+  reviewLoopRounds = null,
+  reviewLoopRoundsMax = null,
+  reviewLoopEscalations = 0,
+  totalThreads = 0,
 } = {}) {
   const rev = Number(revenuePerUnitUsd) || 0;
   const llm = Math.max(0, Number(llmCogsPerUnitUsd) || 0);
@@ -897,9 +908,61 @@ function evaluateUnitEconomics({
 
   const vv = Number(verifiedValueTotal) || 0;
   const spend = Number(totalSpendUsd) || 0;
-  const tokens = Number(totalTokens) || 0;
+  const tokens = Math.max(0, Number(totalTokens) || 0);
   const vvPerDollar = spend > 0 ? roundTo(vv / spend, 4) : null;
   const vvPerMillionTokens = tokens > 0 ? roundTo((vv / tokens) * 1e6, 4) : null;
+
+  // Local control-plane offload ($0.00 frontier burn), cross-family catch rate & INV-LLM-07 churn.
+  const localTokens = Math.max(0, Math.floor(Number(localControlPlaneTokens) || 0));
+  const savedTokens = Math.max(0, Math.floor(Number(estimatedHarnessTokensSaved) || 0));
+  const combinedTokens = localTokens + tokens;
+  const localOffloadSharePct =
+    combinedTokens > 0 ? roundTo((localTokens / combinedTokens) * 100, 2) : null;
+  const frontierRate = Number(frontierUsdPerMillionTokens);
+  const estimatedHarnessSavingsUsd =
+    frontierUsdPerMillionTokens !== null && Number.isFinite(frontierRate) && frontierRate > 0
+      ? roundTo((savedTokens / 1e6) * frontierRate, 6)
+      : null;
+
+  let catchRate = null;
+  const totalDefects = Number(totalReviewDefects);
+  if (
+    totalReviewDefects !== null &&
+    crossFamilyDefectsCaught !== null &&
+    Number.isFinite(totalDefects) &&
+    totalDefects > 0
+  ) {
+    const caught = Math.max(0, Math.min(totalDefects, Number(crossFamilyDefectsCaught) || 0));
+    catchRate = roundTo(caught / totalDefects, 4);
+  } else if (
+    crossFamilyDefectCatchRate !== null &&
+    Number.isFinite(Number(crossFamilyDefectCatchRate))
+  ) {
+    catchRate = Math.min(1, Math.max(0, roundTo(Number(crossFamilyDefectCatchRate), 4)));
+  }
+
+  const reslices = Math.max(0, Math.floor(Number(watchdogReslices) || 0));
+  const escalations = Math.max(0, Math.floor(Number(reviewLoopEscalations) || 0));
+  const threads = Math.max(0, Math.floor(Number(totalThreads) || 0));
+  const watchdogChurnRate = threads > 0 ? roundTo(reslices / threads, 4) : null;
+
+  let roundsMedian = null;
+  let roundsIqr = null;
+  let roundsMax = 0;
+  if (Array.isArray(reviewLoopRounds) && reviewLoopRounds.length > 0) {
+    const cleanRounds = reviewLoopRounds
+      .map((v) => Number(v))
+      .filter((v) => Number.isFinite(v) && v >= 0);
+    if (cleanRounds.length > 0) {
+      const stats = computeMedianIqr(cleanRounds);
+      roundsMedian = stats.median;
+      roundsIqr = stats.iqr;
+      roundsMax = Math.max(...cleanRounds);
+    }
+  } else if (reviewLoopRoundsMax !== null && Number.isFinite(Number(reviewLoopRoundsMax))) {
+    roundsMax = Math.max(0, Number(reviewLoopRoundsMax));
+  }
+  const invLlm07Compliant = roundsMax <= 3;
 
   return {
     revenuePerUnitUsd: roundTo(rev, 6),
@@ -915,6 +978,19 @@ function evaluateUnitEconomics({
     totalTokens: tokens,
     vvPerDollar,
     vvPerMillionTokens,
+    localControlPlaneTokens: localTokens,
+    localControlPlaneCostUsd: 0,
+    estimatedHarnessTokensSaved: savedTokens,
+    localOffloadSharePct,
+    estimatedHarnessSavingsUsd,
+    crossFamilyDefectCatchRate: catchRate,
+    watchdogReslices: reslices,
+    watchdogChurnRate,
+    reviewLoopRoundsMedian: roundsMedian,
+    reviewLoopRoundsIqr: roundsIqr,
+    reviewLoopRoundsMax: roundsMax,
+    reviewLoopEscalations: escalations,
+    invLlm07Compliant,
   };
 }
 
@@ -1094,6 +1170,13 @@ function defaultLedger() {
       totalSpendUsd: 0,
       vvPerDollar: 0,
       vvPerMillionTokens: 0,
+      localControlPlaneTokens: 0,
+      estimatedHarnessTokensSaved: 0,
+      crossFamilyDefectCatchRate: 0,
+      watchdogReslices: 0,
+      reviewLoopRoundsMedian: 0,
+      reviewLoopRoundsMax: 0,
+      reviewLoopEscalations: 0,
     },
     crewBench: {
       runsPerArm: 0,
@@ -1208,6 +1291,13 @@ function sanitizeLedger(cfg = {}) {
       totalSpendUsd: Number(ue.totalSpendUsd) || 0,
       vvPerDollar: Number(ue.vvPerDollar) || 0,
       vvPerMillionTokens: Number(ue.vvPerMillionTokens) || 0,
+      localControlPlaneTokens: Math.max(0, Math.floor(Number(ue.localControlPlaneTokens) || 0)),
+      estimatedHarnessTokensSaved: Math.max(0, Math.floor(Number(ue.estimatedHarnessTokensSaved) || 0)),
+      crossFamilyDefectCatchRate: Math.min(1, Math.max(0, Number(ue.crossFamilyDefectCatchRate) || 0)),
+      watchdogReslices: Math.max(0, Math.floor(Number(ue.watchdogReslices) || 0)),
+      reviewLoopRoundsMedian: Math.max(0, Number(ue.reviewLoopRoundsMedian) || 0),
+      reviewLoopRoundsMax: Math.max(0, Math.floor(Number(ue.reviewLoopRoundsMax) || 0)),
+      reviewLoopEscalations: Math.max(0, Math.floor(Number(ue.reviewLoopEscalations) || 0)),
     },
     crewBench: {
       runsPerArm: Math.max(0, Math.floor(Number(cb.runsPerArm) || 0)),
@@ -1284,6 +1374,9 @@ function checkMeasureupJson(rawText, { enforceStrictGates = false } = {}) {
         ) {
           return `cannot mark unitEconomics as marginStatus="approved" when grossMarginPct (${ue.grossMarginPct}) < marginFloorPct (${floor}) or marginPositive === false`;
         }
+      }
+      if (ue.reviewLoopRoundsMax !== undefined && Number(ue.reviewLoopRoundsMax) > 3) {
+        return `INV-LLM-07 violation: unitEconomics.reviewLoopRoundsMax (${ue.reviewLoopRoundsMax}) exceeds hard 3-round builder-reviewer cap`;
       }
     }
 
@@ -1658,8 +1751,11 @@ function formatLedgerContext(root = process.cwd(), env = process.env, options = 
     }
 
     const ue = ledger.unitEconomics || {};
+    const cfPct = Number.isFinite(Number(ue.crossFamilyDefectCatchRate))
+      ? `${roundTo(Number(ue.crossFamilyDefectCatchRate) * 100, 1)}%`
+      : '0%';
     lines.push(
-      `Unit Economics: margin=${ue.grossMarginPct ?? 0}% (${ue.marginPositive ? 'PASS' : 'BELOW-FLOOR'}), VV/$=${ue.vvPerDollar ?? 0}, VV/1Mtok=${ue.vvPerMillionTokens ?? 0}`
+      `Unit Economics: margin=${ue.grossMarginPct ?? 0}% (${ue.marginPositive ? 'PASS' : 'BELOW-FLOOR'}), VV/$=${ue.vvPerDollar ?? 0}, VV/1Mtok=${ue.vvPerMillionTokens ?? 0}, localCP=${ue.localControlPlaneTokens ?? 0}tok($0), saved=${ue.estimatedHarnessTokensSaved ?? 0}tok, xFamCatch=${cfPct}, INV-LLM-07[reslice=${ue.watchdogReslices ?? 0},maxRnd=${ue.reviewLoopRoundsMax ?? 0}/3,esc=${ue.reviewLoopEscalations ?? 0}]`
     );
 
     const cb = ledger.crewBench || {};
@@ -1824,6 +1920,82 @@ function formatCrewSync({
   ].join('\n');
 }
 
+// Standardized 4-Part Morning Metric Brief (Done · Waiting on You · Failed · Cost/Margin)
+// aligned with Crew/docs/14 §4.6 + mandatory 3-line Delta Dana / Delta Dave footer.
+function formatMorningBrief(brief = {}) {
+  const b = brief && typeof brief === 'object' ? brief : {};
+  const period = sanitizeText(String(b.period || 'daily'), 24).replace(/\s+/g, '-') || 'daily';
+  const rawGate = String(b.gate || 'PASS').trim().toUpperCase();
+  const gate = METRIC_GATES.includes(rawGate) ? rawGate : 'PUSHBACK';
+
+  const formatItems = (val, fallback) => {
+    if (Array.isArray(val)) {
+      const items = sanitizeStringList(val, 8, 180);
+      return items.length > 0 ? items.join('; ') : fallback;
+    }
+    const text = sanitizeText(String(val == null ? '' : val), 320);
+    return text || fallback;
+  };
+
+  const done = formatItems(b.done, 'No verified ships or metric updates recorded since last brief.');
+  const waitingOnYou = formatItems(
+    b.waitingOnYou,
+    'None — zero pending executive approvals or underpowered gates.'
+  );
+  const failed = formatItems(
+    b.failed,
+    'None — zero SRM, privacy, crew-bench, or INV-LLM-07 breaches.'
+  );
+
+  let costMargin = sanitizeText(String(b.costMargin || ''), 380);
+  if (!costMargin) {
+    const ue = b.unitEconomics && typeof b.unitEconomics === 'object' ? b.unitEconomics : {};
+    const cb = b.crewBench && typeof b.crewBench === 'object' ? b.crewBench : {};
+    const floor = Number.isFinite(Number(b.marginFloorPct)) ? Number(b.marginFloorPct) : 70.0;
+    const gm = Number.isFinite(Number(ue.grossMarginPct)) ? roundTo(Number(ue.grossMarginPct), 2) : 0;
+    const cpd = Number.isFinite(Number(cb.costPerVerifiedShipUsd))
+      ? roundTo(Number(cb.costPerVerifiedShipUsd), 2)
+      : 0;
+    const vvDollar = Number.isFinite(Number(ue.vvPerDollar)) ? roundTo(Number(ue.vvPerDollar), 2) : 0;
+    const localTok = Math.max(0, Math.floor(Number(ue.localControlPlaneTokens) || 0));
+    const savedTok = Math.max(0, Math.floor(Number(ue.estimatedHarnessTokensSaved) || 0));
+    const cfPct = Number.isFinite(Number(ue.crossFamilyDefectCatchRate))
+      ? `${roundTo(Number(ue.crossFamilyDefectCatchRate) * 100, 1)}%`
+      : '0%';
+    const reslices = Math.max(0, Math.floor(Number(ue.watchdogReslices) || 0));
+    const maxRnd = Math.max(0, Math.floor(Number(ue.reviewLoopRoundsMax) || 0));
+    const esc = Math.max(0, Math.floor(Number(ue.reviewLoopEscalations) || 0));
+    costMargin = sanitizeText(
+      `margin=${gm}% (floor ${floor}%), $/Ship=$${cpd}, VV/$=${vvDollar}, ` +
+        `localControlPlaneTokens=${localTok} ($0.00), estimatedHarnessTokensSaved=${savedTok}, ` +
+        `crossFamilyDefectCatchRate=${cfPct}, INV-LLM-07(reslices=${reslices}, maxRounds=${maxRnd}/3, escalations=${esc})`,
+      380
+    );
+  }
+
+  const metricVerified = sanitizeText(
+    String(b.metricVerified || '4-Part Morning Metric Brief verified.'),
+    220
+  );
+  const vanityCut = sanitizeText(
+    String(b.vanityOrMarginLeakCut || 'Delta-only brief — zero vanity totals emitted.'),
+    220
+  );
+  const proof = sanitizeText(String(b.proof || '.measureup.json deterministic check'), 220);
+
+  return [
+    `[MEASUREUP-BRIEF period=${period} gate=${gate}]`,
+    `Done: ${done}`,
+    `Waiting on You: ${waitingOnYou}`,
+    `Failed: ${failed}`,
+    `Cost/Margin: ${costMargin}`,
+    '',
+    `Metric verified: ${metricVerified}`,
+    `Vanity or margin leak cut: ${vanityCut}`,
+    `Statistical & economic proof: ${proof}`,
+  ].join('\n');
+}
+
 module.exports = {
   MEASUREUP_FILE,
   RAINMAKER_INBOX_FILE,
@@ -1869,6 +2041,7 @@ module.exports = {
   appendInboxProposal,
   formatLedgerContext,
   formatMetricEnvelope,
+  formatMorningBrief,
   formatCrewPushback,
   formatCrewSync,
 };

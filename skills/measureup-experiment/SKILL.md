@@ -54,8 +54,8 @@ When evaluating Crew agent releases or prompt/hook changes via `crew-bench`:
   1. `native-1shot` (baseline raw model, single pass)
   2. `native-rework` (baseline raw model with realistic retry/rework loops)
   3. `crew-unison` (Crew ensemble / MeasureUp-governed execution)
-- Run **`N = 3–5` paired trials per arm** and report **paired median + IQR** variance (`medianControl`, `iqrControl`, `medianTreatment`, `iqrTreatment`) across Security Survival %, First-Pass Ship-Ready %, Tier 1 Express overhead (`x`), Net `$/Ship`, rework multiplier, and wall-clock speedup.
-- Never extrapolate a single cherry-picked `N = 1` run into a release approval.
+- Run **`N = 3–5` paired trials per arm** and report **paired median + IQR** variance (`medianControl`, `iqrControl`, `medianTreatment`, `iqrTreatment`) across Security Survival %, First-Pass Ship-Ready %, Tier 1 Express overhead (`x`), Net `$/Ship`, `estimatedHarnessTokensSaved` vs. `localControlPlaneTokens ($0.00)`, `crossFamilyDefectCatchRate` (cross-model-family adversarial review vs. single-family baseline), `INV-LLM-07` watchdog/review-loop churn, rework multiplier, and wall-clock speedup.
+- Never extrapolate a single cherry-picked `N = 1` run into a release approval, and require verbatim pasted command output & exit codes from isolated worktrees.
 
 ## 6. Pushback on Premature Winner Calls & `.measureup.json` Persistence
 
