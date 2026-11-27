@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
 /**
  * MeasureUp (Delta Dana / Delta Dave) Cross-Platform Hermetic 8-Harness Installer & Updater
  *
@@ -47,6 +48,8 @@ const SYNC_ITEMS = [
   'plugin.json',
   'gemini-extension.json',
   '.claude-plugin',
+  '.cursor-plugin',
+  'rules',
   '.codex-plugin',
   '.crew',
   '.github',
@@ -1452,6 +1455,7 @@ function syncAllHarnesses(options = {}) {
     syncCopilotCli(bins.copilot, home, version, opts),
     syncPi(bins, home, version, opts),
     syncOpenCode(bins, home, version, opts),
+    syncCursorHarness({ rootDir: ROOT, pluginId: 'measureup', version, env, home, dryRun, syncItems: SYNC_ITEMS }),
   ];
 
   const registry = registerPersonaPresence({
@@ -1532,6 +1536,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  syncCursorHarness,
+  mergeCursorHooksJson,
   PLUGIN_ID,
   REPO_SLUG,
   REPO_URL,

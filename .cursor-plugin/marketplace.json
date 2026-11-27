@@ -1,0 +1,17 @@
+{
+  "name": "measureup",
+  "owner": {
+    "name": "measureup contributors"
+  },
+  "metadata": {
+    "description": "Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.",
+    "version": "0.1.1"
+  },
+  "plugins": [
+    {
+      "name": "measureup",
+      "source": "./",
+      "description": "Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value."
+    }
+  ]
+}

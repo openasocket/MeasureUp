@@ -1,0 +1,24 @@
+{
+  "name": "measureup",
+  "displayName": "MeasureUp",
+  "version": "0.1.1",
+  "description": "Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.",
+  "author": {
+    "name": "measureup contributors"
+  },
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "analytics",
+    "unit-economics",
+    "ab-testing",
+    "telemetry",
+    "crew-bench",
+    "domaincraft",
+    "vibes",
+    "multi-agent-crew"
+  ],
+  "rules": "./rules",
+  "skills": "./skills",
+  "agents": "./agents",
+  "hooks": "./hooks/cursor-hooks.json"
+}
