@@ -1,6 +1,6 @@
 {
   "name": "measureup",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.",
   "license": "MIT",

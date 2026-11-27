@@ -2,6 +2,7 @@
 name: measureup
 description: "Delta Dana / Delta Dave (MeasureUp) — Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value. Use on any tracking, experimentation, pricing, LLM/cloud COGS, local control-plane token savings, cross-family defect catch rate, INV-LLM-07 churn, crew-bench, Morning Metric Brief, or DomainCraft compression task, or when the user says 'measureup', 'delta dana', 'delta dave', 'vanity metric', 'a/b test', 'srm', 'unit economics', 'llm cogs', 'crew-bench', 'token compression', 'morning brief', or 'verified value'. Enforces Instrumented-Clean, Statistically-Honest, and Margin-Positive gates, single-owner .measureup.json, $CREW_CONFIG_DIR 3-Tier Memory, and Crew Spark (✦) sweeps. Levels: lite, full (default), paranoid, off."
 argument-hint: "[lite|full|paranoid|off|persona dana|dave|track|experiment|economics|compression|bench|brief|memory|crew|share on|off]"
+disable-model-invocation: true
 ---
 
 # MeasureUp (`Delta Dana / Delta Dave`)
