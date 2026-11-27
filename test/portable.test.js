@@ -544,7 +544,7 @@ test('scripts/install-all.js: RT-GATE-10 buildSafeSpawnSpec, strict Grok TOML me
     const updatedReg = JSON.parse(fs.readFileSync(regFile, 'utf8'));
     assert.deepStrictEqual(Object.keys(updatedReg.repos).sort(), ['measureup-abc123', 'rainmaker-xyz789']);
 
-    // 4d. syncAllHarnesses({ dryRun: true }) returns all 8 harness entries without mutating disk
+    // 4d. syncAllHarnesses({ dryRun: true }) returns all 9 harness entries without mutating disk
     const dryHome = path.join(tmp, 'dry-home');
     fs.mkdirSync(path.join(dryHome, '.claude'), { recursive: true });
     fs.mkdirSync(path.join(dryHome, '.codex'), { recursive: true });
@@ -554,6 +554,7 @@ test('scripts/install-all.js: RT-GATE-10 buildSafeSpawnSpec, strict Grok TOML me
     fs.mkdirSync(path.join(dryHome, '.copilot'), { recursive: true });
     fs.mkdirSync(path.join(dryHome, '.pi', 'agent', 'extensions'), { recursive: true });
     fs.mkdirSync(path.join(dryHome, '.config', 'opencode'), { recursive: true });
+    fs.mkdirSync(path.join(dryHome, '.cursor'), { recursive: true });
 
     const beforeTree = listFilesRecursive(dryHome);
     const report = installer.syncAllHarnesses({
@@ -564,7 +565,7 @@ test('scripts/install-all.js: RT-GATE-10 buildSafeSpawnSpec, strict Grok TOML me
     const afterTree = listFilesRecursive(dryHome);
 
     assert.equal(report.dryRun, true);
-    assert.equal(report.results.length, 8);
+    assert.equal(report.results.length, 9);
     assert.deepStrictEqual(
       report.results.map((r) => r.harness),
       [
@@ -576,12 +577,13 @@ test('scripts/install-all.js: RT-GATE-10 buildSafeSpawnSpec, strict Grok TOML me
         'GitHub Copilot CLI',
         'Pi / Oh My Pi',
         'OpenCode / Kilo Code',
+        'Cursor',
       ]
     );
     assert.equal(
       report.results.every((r) => r.detected === true),
       true,
-      'all 8 synthetic harness directories should be detected in dry-run'
+      'all 9 synthetic harness directories should be detected in dry-run'
     );
     assert.deepStrictEqual(afterTree, beforeTree, 'dryRun: true must not mutate disk');
     assert.ok(report.registry && report.registry.dryRun === true);
