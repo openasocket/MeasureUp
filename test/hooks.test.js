@@ -31,7 +31,7 @@ function makeIsolatedEnv(baseDir, extra = {}) {
     HOME: home,
     USERPROFILE: home,
     XDG_CONFIG_HOME: xdg,
-    MEASUREUP_STATE_DIR: state,
+    CREW_ACTIVE_PERSONA: 'measureup', MEASUREUP_STATE_DIR: state,
     CREW_CONFIG_DIR: crew,
     CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
     CODEX_HOME: path.join(home, '.codex'),

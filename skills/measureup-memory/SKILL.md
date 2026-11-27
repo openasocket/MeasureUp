@@ -2,6 +2,7 @@
 name: measureup-memory
 description: "Unified $CREW_CONFIG_DIR (~/.config/crew) 3-Tier Memory & Self-Improvement Inspector for MeasureUp (Delta Dana / Delta Dave): manages Tier 1 bounded buckets (preferences.jsonl, insights.jsonl, learned-skills/<slug>.md, dead-ends.jsonl), Tier 2 team & regulated enclave compartments (enclaves/<enclave-id>/), Tier 3 deviation-driven turn injection (<= 1,500-2,500 tok), compact store digests (<= 800 tok), Training-Free GRPO passive scoring (grpo-signals.jsonl), Hard Compliance Compartment Wall (CMMC/FinSec/HIPAA), Anti-Memory-Poisoning Gate (Memory Write Authority), and explicit inspect, pin, edit, forget, and reset Inspector commands."
 argument-hint: "[inspect|pin <bucket> <id> [on|off]|edit <bucket> <id> <text>|forget <bucket> <id>|reset confirm [bucket]]"
+disable-model-invocation: true
 ---
 
 # MeasureUp Unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`/measureup-memory`)

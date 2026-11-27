@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // PreToolUse gatekeeper guard for MeasureUp (Delta Dana / Delta Dave):
 //   full:     blocks immutable VIBES .ai-audit/ tampering, .crew.json Executive control-plane writes,
 //             hardcoded secrets, single-owner Crew store violations (MEASUREUP_ROLE=worker on
@@ -20,6 +21,8 @@ const {
   emitDeny,
   CREW_STORE_FILES,
   getSiblingStoreFiles,
+  stateDir,
+  defaultLevel,
 } = require('./lib');
 const {
   MEASUREUP_FILE,
@@ -699,10 +702,17 @@ if (require.main === module) {
   (async () => {
     if (process.env.MEASUREUP_GUARD === '0') return;
     const input = await readInput();
+    const _sid = input.session_id || input.sessionId || '';
+    const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+    const _actRes = _act.resolveActivation('measureup', _sid, process.env, {
+      personaStateDir: _sDir,
+      defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+    });
+    if (!_actRes.active) return;
     const reason = check(
       input.tool_name,
       input.tool_input,
-      readLevel(input.session_id),
+      _actRes.level,
       process.env
     );
     if (reason) {

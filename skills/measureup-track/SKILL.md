@@ -2,6 +2,7 @@
 name: measureup-track
 description: "Branch 1 of MeasureUp (Delta Dana / Delta Dave): Event Instrumentation, Schema Taxonomy & Tracking Hygiene enforcing the Instrumented-Clean gate. Audits typed event contracts, schemaVersion, stable idempotencyKey, client/server deduplication, silent drop & double-fire detection, PII/CUI/PHI/PCI PAN scrubbing, updates .measureup.json events[], and emits [CREW-PUSHBACK severity=hard-block] + .rainmaker-inbox.jsonl Safe-gate escalations on sensitive telemetry leaks."
 argument-hint: "[event-name|module-path|audit|scrub|diff]"
+disable-model-invocation: true
 ---
 
 # MeasureUp Event Instrumentation, Schema Taxonomy & Tracking Hygiene (`/measureup-track`)

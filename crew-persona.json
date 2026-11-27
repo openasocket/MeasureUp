@@ -2,15 +2,21 @@
   "schemaVersion": 1,
   "id": "measureup",
   "handle": "MeasureUp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kind": "universal",
   "squad": "growth",
   "pipelinePriority": 120,
   "storeFile": ".measureup.json",
   "wireEnvelope": "[MEASUREUP-METRIC]",
   "alterEgos": [
-    { "id": "dave", "name": "Delta Dave" },
-    { "id": "dana", "name": "Delta Dana" }
+    {
+      "id": "dave",
+      "name": "Delta Dave"
+    },
+    {
+      "id": "dana",
+      "name": "Delta Dana"
+    }
   ],
   "themePosture": "dual-adaptive",
   "gates": [

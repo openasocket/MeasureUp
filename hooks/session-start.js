@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // SessionStart: load MeasureUp (Delta Dana / Delta Dave) ruleset for the session's active level and persona,
 // adapt for Singleton vs. 13-Persona Crew Ensemble mode, append compact .measureup.json store digest
 // (<= 800 tokens — NEVER raw .json dumps, emitting Crew Peers only when Ensemble Leader),
@@ -13,19 +14,33 @@ const {
   rules,
   detectCrewEnsemble,
   formatEnsembleRules,
+  defaultLevel,
+  stateDir,
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const { selectMemoriesForTurn, DEFAULT_INJECTION_TOKEN_BUDGET } = require('./memory');
 
 (async () => {
   const input = await readInput();
-  const level = readLevel(input.session_id);
-  try {
-    writeLevel(input.session_id, level);
-  } catch {
-    // Best-effort session state persistence
+  const _sid = input.session_id || input.sessionId || '';
+  const _cwd0 = input.cwd || process.cwd();
+  const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+  const _actRes = _act.resolveActivation('measureup', _sid, process.env, {
+    personaStateDir: _sDir,
+    defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+  });
+  if (!_actRes.active) return;
+  const level = _actRes.level;
+  try { writeLevel(_sid, level); } catch { /* best-effort */ }
+  const _ensCheck = detectCrewEnsemble('measureup', _cwd0, process.env);
+  if (_actRes.mode === 'crew') {
+    if (_ensCheck.isEnsembleLeader || (_ensCheck.installedPeers && _ensCheck.installedPeers.length <= 1)) {
+      const roster = _act.formatCrewRosterBanner(_ensCheck, level);
+      if (roster) emitContext('SessionStart', roster);
+    }
+    return;
   }
-  if (level === 'off') return;
+  _act.markHydrated('measureup', _sid, _sDir);
 
   const cwd = input.cwd || process.cwd();
   const cfg = readLedger(cwd);
