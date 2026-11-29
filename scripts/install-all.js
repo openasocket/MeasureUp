@@ -458,7 +458,7 @@ function readAndValidatePersonaManifest(rootDir = ROOT) {
     !manifest.wireEnvelope.startsWith('[') ||
     !manifest.wireEnvelope.endsWith(']')
   ) {
-    throw new Error('Invalid crew-persona.json: wireEnvelope must be bracketed like "[MEASUREUP-METRIC]"');
+    throw new Error('Invalid crew-persona.json: wireEnvelope must be bracketed like "[MEASUREUP-SCORECARD]"');
   }
   if (
     !Array.isArray(manifest.alterEgos) ||
