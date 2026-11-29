@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 'use strict';
+
+const { migrateCodexConfig } = require('./codex-config');
 const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
 /**
  * MeasureUp (Delta Dana / Delta Dave) Cross-Platform Hermetic 8-Harness Installer & Updater
@@ -68,7 +70,9 @@ const SAFE_PLUGIN_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const PERSONA_ID_RE = /^[a-z][a-z0-9-]{1,47}$/;
 const MAX_DESCRIPTOR_BYTES = 32768;
 const MAX_PRESENCE_LINE_BYTES = 4096;
+const MAX_REGISTRY_BYTES = 1024 * 1024;
 const SAFE_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/;
+const VALID_TOOLING_MODES = new Set(['auto', 'enabled', 'disabled']);
 let atomicNonce = 0;
 const SHELL_METACHAR_RE = /[&|;<>^%!`$\r\n\0"'()\t]/;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
@@ -146,6 +150,213 @@ function resolveCrewConfigDir(env = process.env, homeOverride = null) {
   if (raw) return path.resolve(raw);
   const home = homeOverride || getHomeDir(effectiveEnv);
   return path.join(home, '.config', 'crew');
+}
+
+function resolveMeasureUpConfigPath(env = process.env, homeOverride = null) {
+  const effectiveEnv = env && typeof env === 'object' ? env : process.env;
+  const xdg = typeof effectiveEnv.XDG_CONFIG_HOME === 'string' ? effectiveEnv.XDG_CONFIG_HOME.trim() : '';
+  const base = xdg ? path.resolve(xdg) : path.join(homeOverride || getHomeDir(effectiveEnv), '.config');
+  return path.join(base, PLUGIN_ID, 'config.json');
+}
+
+function normalizeToolingMode(raw, flagName = 'tooling mode') {
+  if (raw === undefined || raw === null || raw === '') return 'auto';
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === 'true' || normalized === 'on' || normalized === '1' || normalized === 'yes') {
+    return 'enabled';
+  }
+  if (normalized === 'false' || normalized === 'off' || normalized === '0' || normalized === 'no') {
+    return 'disabled';
+  }
+  if (!VALID_TOOLING_MODES.has(normalized)) {
+    throw new Error(`Invalid ${flagName}: expected auto, enabled, or disabled`);
+  }
+  return normalized;
+}
+
+function sanitizePromptPath(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function readCrewRegistryTooling(env = process.env, homeOverride = null) {
+  try {
+    const regPath = path.join(resolveCrewConfigDir(env, homeOverride), 'registry.json');
+    const st = fs.lstatSync(regPath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_REGISTRY_BYTES) {
+      return {};
+    }
+    const parsed = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    const execModel = parsed && typeof parsed === 'object' ? parsed.executiveModel : null;
+    if (!execModel || typeof execModel !== 'object') return {};
+    const ti = execModel.toolingIntegration && typeof execModel.toolingIntegration === 'object'
+      ? execModel.toolingIntegration
+      : {};
+    return {
+      sloptimize: typeof ti.sloptimize === 'string' ? ti.sloptimize : undefined,
+      graphNavigation: typeof ti.graphNavigation === 'string' ? ti.graphNavigation : undefined,
+      sloptimizePromptPath: sanitizePromptPath(ti.sloptimizePromptPath || execModel.sloptimizePromptPath),
+      graphNavigationPromptPath: sanitizePromptPath(
+        ti.graphNavigationPromptPath || execModel.graphNavigationPromptPath
+      ),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function resolveToolingOptions(options = {}) {
+  const env = options.env || process.env;
+  const home = options.home || getHomeDir(env);
+  const crewReg = readCrewRegistryTooling(env, home);
+  const stDisabledEnv =
+    env.ST_DISABLED === '1' || String(env.ST_DISABLED || '').trim().toLowerCase() === 'true';
+
+  const rawSlop =
+    options.sloptimizeMode !== undefined
+      ? options.sloptimizeMode
+      : env.CREW_SLOPTIMIZE_MODE !== undefined && String(env.CREW_SLOPTIMIZE_MODE).trim() !== ''
+        ? env.CREW_SLOPTIMIZE_MODE
+        : stDisabledEnv
+          ? 'disabled'
+          : crewReg.sloptimize !== undefined
+            ? crewReg.sloptimize
+            : 'auto';
+
+  const rawGraph =
+    options.graphNavigationMode !== undefined
+      ? options.graphNavigationMode
+      : env.CREW_GRAPH_NAVIGATION_MODE !== undefined && String(env.CREW_GRAPH_NAVIGATION_MODE).trim() !== ''
+        ? env.CREW_GRAPH_NAVIGATION_MODE
+        : crewReg.graphNavigation !== undefined
+          ? crewReg.graphNavigation
+          : 'auto';
+
+  const sloptimize = normalizeToolingMode(rawSlop, '--sloptimize');
+  const graphNavigation = normalizeToolingMode(rawGraph, '--graph-nav');
+
+  const sloptimizePromptPath =
+    sloptimize === 'disabled'
+      ? null
+      : sanitizePromptPath(options.sloptimizePromptPath) ||
+        sanitizePromptPath(env.CREW_SLOPTIMIZE_PROMPT) ||
+        sanitizePromptPath(crewReg.sloptimizePromptPath) ||
+        null;
+
+  const graphNavigationPromptPath =
+    graphNavigation === 'disabled'
+      ? null
+      : sanitizePromptPath(options.graphNavigationPromptPath) ||
+        sanitizePromptPath(env.CREW_GRAPH_NAVIGATION_PROMPT) ||
+        sanitizePromptPath(crewReg.graphNavigationPromptPath) ||
+        null;
+
+  return {
+    sloptimize,
+    graphNavigation,
+    sloptimizePromptPath,
+    graphNavigationPromptPath,
+  };
+}
+
+function persistToolingConfig(tooling, options = {}) {
+  const env = options.env || process.env;
+  const home = options.home || getHomeDir(env);
+  const dryRun = Boolean(options.dryRun);
+  const cfgPath = resolveMeasureUpConfigPath(env, home);
+
+  if (dryRun) {
+    return {
+      persisted: false,
+      dryRun: true,
+      configPath: cfgPath,
+      sloptimize: tooling.sloptimize,
+      graphNavigation: tooling.graphNavigation,
+      sloptimizePromptPath: tooling.sloptimizePromptPath,
+      graphNavigationPromptPath: tooling.graphNavigationPromptPath,
+      action: `would persist tooling policy (sloptimize=${tooling.sloptimize}, graphNavigation=${tooling.graphNavigation}) to ${cfgPath}`,
+    };
+  }
+
+  assertNotSymlink(path.dirname(cfgPath), 'measureup config dir');
+  assertNotSymlink(cfgPath, 'measureup config file');
+
+  let existing = {};
+  try {
+    const st = fs.lstatSync(cfgPath);
+    if (st.isFile() && st.size > 0 && st.size <= MAX_DESCRIPTOR_BYTES) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed;
+      }
+    }
+  } catch {
+    // Fresh standalone config
+  }
+
+  const nextCfg = {
+    ...existing,
+    tooling: {
+      sloptimize: tooling.sloptimize,
+      graphNavigation: tooling.graphNavigation,
+      sloptimizePromptPath: tooling.sloptimizePromptPath,
+      graphNavigationPromptPath: tooling.graphNavigationPromptPath,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+  writeFileAtomic(cfgPath, JSON.stringify(nextCfg, null, 2) + '\n', 0o600);
+
+  return {
+    persisted: true,
+    dryRun: false,
+    configPath: cfgPath,
+    sloptimize: tooling.sloptimize,
+    graphNavigation: tooling.graphNavigation,
+    sloptimizePromptPath: tooling.sloptimizePromptPath,
+    graphNavigationPromptPath: tooling.graphNavigationPromptPath,
+    action: `persisted tooling policy (sloptimize=${tooling.sloptimize}, graphNavigation=${tooling.graphNavigation}) -> ${cfgPath}`,
+  };
+}
+
+function parseCliArgs(argv = []) {
+  const opts = {
+    help: false,
+    dryRun: false,
+    json: false,
+    noPull: false,
+    sloptimizeMode: undefined,
+    graphNavigationMode: undefined,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') opts.help = true;
+    else if (arg === '--dry-run') opts.dryRun = true;
+    else if (arg === '--json') opts.json = true;
+    else if (arg === '--no-pull') opts.noPull = true;
+    else if (arg === '--sloptimize') opts.sloptimizeMode = 'enabled';
+    else if (arg === '--no-sloptimize') opts.sloptimizeMode = 'disabled';
+    else if (arg.startsWith('--sloptimize=')) {
+      const rawVal = arg.slice('--sloptimize='.length);
+      if (!rawVal.trim()) {
+        throw new Error('Invalid --sloptimize: expected auto, enabled, or disabled');
+      }
+      opts.sloptimizeMode = normalizeToolingMode(rawVal, '--sloptimize');
+    } else if (arg === '--graph-nav') opts.graphNavigationMode = 'enabled';
+    else if (arg === '--no-graph-nav') opts.graphNavigationMode = 'disabled';
+    else if (arg.startsWith('--graph-nav=')) {
+      const rawVal = arg.slice('--graph-nav='.length);
+      if (!rawVal.trim()) {
+        throw new Error('Invalid --graph-nav: expected auto, enabled, or disabled');
+      }
+      opts.graphNavigationMode = normalizeToolingMode(rawVal, '--graph-nav');
+    } else {
+      throw new Error(`Unknown installer option: ${String(arg).slice(0, 80)}`);
+    }
+  }
+  return opts;
 }
 
 function assertNotSymlink(targetPath, label = 'path') {
@@ -1071,6 +1282,7 @@ function syncClaudeCode(binPath, home, version, commitSha, opts) {
 }
 
 function syncCodex(binPath, home, version, opts) {
+  migrateCodexConfig({ home, env: opts.env, binary: binPath, dryRun: opts.dryRun });
   const codexRoot = (opts.env && opts.env.CODEX_HOME) || path.join(home, '.codex');
   const hasDir = fs.existsSync(codexRoot);
   if (!binPath && !hasDir) {
@@ -1424,28 +1636,38 @@ function syncAllHarnesses(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const noPull = options.noPull !== undefined ? Boolean(options.noPull) : dryRun;
   const home = options.home || getHomeDir(env);
+  const toolingResolved = resolveToolingOptions({
+    sloptimizeMode: options.sloptimizeMode,
+    graphNavigationMode: options.graphNavigationMode,
+    sloptimizePromptPath: options.sloptimizePromptPath,
+    graphNavigationPromptPath: options.graphNavigationPromptPath,
+    env,
+    home,
+  });
+  const effectiveEnv =
+    toolingResolved.sloptimize === 'disabled' ? { ...env, ST_DISABLED: '1' } : env;
 
   if (!dryRun && !noPull && options.pull === true) {
-    maybePullLatest(env, ROOT);
+    maybePullLatest(effectiveEnv, ROOT);
   }
 
   const version = readCurrentVersion(ROOT);
-  const commitSha = getLatestCommitSha(env, ROOT);
+  const commitSha = getLatestCommitSha(effectiveEnv, ROOT);
 
   const bins = {
-    claude: findBinaryOnPath('claude', env),
-    codex: findBinaryOnPath('codex', env),
-    copilot: findBinaryOnPath('copilot', env),
-    grok: findBinaryOnPath('grok', env),
-    agy: findBinaryOnPath('agy', env),
-    gemini: findBinaryOnPath('gemini', env),
-    pi: findBinaryOnPath('pi', env),
-    omp: findBinaryOnPath('omp', env),
-    opencode: findBinaryOnPath('opencode', env),
-    kilo: findBinaryOnPath('kilo', env),
+    claude: findBinaryOnPath('claude', effectiveEnv),
+    codex: findBinaryOnPath('codex', effectiveEnv),
+    copilot: findBinaryOnPath('copilot', effectiveEnv),
+    grok: findBinaryOnPath('grok', effectiveEnv),
+    agy: findBinaryOnPath('agy', effectiveEnv),
+    gemini: findBinaryOnPath('gemini', effectiveEnv),
+    pi: findBinaryOnPath('pi', effectiveEnv),
+    omp: findBinaryOnPath('omp', effectiveEnv),
+    opencode: findBinaryOnPath('opencode', effectiveEnv),
+    kilo: findBinaryOnPath('kilo', effectiveEnv),
   };
 
-  const opts = { env, dryRun, noPull };
+  const opts = { env: effectiveEnv, dryRun, noPull };
   const results = [
     syncClaudeCode(bins.claude, home, version, commitSha, opts),
     syncCodex(bins.codex, home, version, opts),
@@ -1455,12 +1677,18 @@ function syncAllHarnesses(options = {}) {
     syncCopilotCli(bins.copilot, home, version, opts),
     syncPi(bins, home, version, opts),
     syncOpenCode(bins, home, version, opts),
-    syncCursorHarness({ rootDir: ROOT, pluginId: 'measureup', version, env, home, dryRun, syncItems: SYNC_ITEMS }),
+    syncCursorHarness({ rootDir: ROOT, pluginId: 'measureup', version, env: effectiveEnv, home, dryRun, syncItems: SYNC_ITEMS }),
   ];
 
   const registry = registerPersonaPresence({
     rootDir: options.rootDir || ROOT,
-    env,
+    env: effectiveEnv,
+    home,
+    dryRun,
+  });
+
+  const tooling = persistToolingConfig(toolingResolved, {
+    env: effectiveEnv,
     home,
     dryRun,
   });
@@ -1474,6 +1702,7 @@ function syncAllHarnesses(options = {}) {
     noPull,
     results,
     registry,
+    tooling,
   };
 }
 
@@ -1496,6 +1725,10 @@ function formatSyncReport(report) {
     const regIcon = report.registry.dryRun ? '○' : '✓';
     lines.push(`  Persona registry : ${regIcon} ${report.registry.action}`);
   }
+  if (report.tooling) {
+    const toolIcon = report.tooling.dryRun ? '○' : '✓';
+    lines.push(`  Tooling policy   : ${toolIcon} ${report.tooling.action}`);
+  }
   return lines.join('\n');
 }
 
@@ -1508,27 +1741,48 @@ function printHelp() {
       '  node scripts/install-all.js [options]',
       '',
       'Options:',
-      '  --dry-run   Preview detected harnesses and sync actions without writing files',
-      '  --json      Emit machine-readable JSON sync report',
-      '  --no-pull   Skip remote git/CLI pull commands and sync local checkout only',
-      '  --help, -h  Show this help message',
+      '  --dry-run                         Preview detected harnesses and sync actions without writing files',
+      '  --json                            Emit machine-readable JSON sync report',
+      '  --no-pull                         Skip remote git/CLI pull commands and sync local checkout only',
+      '  --sloptimize[=auto|enabled|disabled]',
+      '                                    Configure SlopTimize (st) token-savings mode (default: CREW_SLOPTIMIZE_MODE or auto)',
+      '  --no-sloptimize                   Disable SlopTimize (st) shell prefixing cleanly',
+      '  --graph-nav[=auto|enabled|disabled]',
+      '                                    Configure RustyGraphify graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
+      '  --no-graph-nav                    Disable graph-navigation lazy-load cleanly',
+      '  --help, -h                        Show this help message',
       '',
     ].join('\n')
   );
 }
 
 if (require.main === module) {
-  const args = process.argv.slice(2);
-  if (args.includes('--help') || args.includes('-h')) {
+  let cliOpts;
+  try {
+    cliOpts = parseCliArgs(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`Error: ${err && err.message ? err.message : String(err)}\n`);
+    process.exit(2);
+  }
+  if (cliOpts.help) {
     printHelp();
     process.exit(0);
   }
-  const dryRun = args.includes('--dry-run');
-  const asJson = args.includes('--json');
-  const noPull = args.includes('--no-pull');
 
-  const report = syncAllHarnesses({ dryRun, noPull, pull: !noPull && !dryRun });
-  if (asJson) {
+  let report;
+  try {
+    report = syncAllHarnesses({
+      dryRun: cliOpts.dryRun,
+      noPull: cliOpts.noPull,
+      pull: !cliOpts.noPull && !cliOpts.dryRun,
+      sloptimizeMode: cliOpts.sloptimizeMode,
+      graphNavigationMode: cliOpts.graphNavigationMode,
+    });
+  } catch (err) {
+    process.stderr.write(`Error: ${err && err.message ? err.message : String(err)}\n`);
+    process.exit(1);
+  }
+  if (cliOpts.json) {
     process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   } else {
     process.stdout.write(formatSyncReport(report) + '\n');
@@ -1547,7 +1801,14 @@ module.exports = {
   PERSONA_ID_RE,
   MAX_DESCRIPTOR_BYTES,
   MAX_PRESENCE_LINE_BYTES,
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
   resolveCrewConfigDir,
+  resolveMeasureUpConfigPath,
+  readCrewRegistryTooling,
+  resolveToolingOptions,
+  persistToolingConfig,
+  parseCliArgs,
   readAndValidatePersonaManifest,
   registerPersonaPresence,
   findBinaryOnPath,

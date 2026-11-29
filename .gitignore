@@ -8,3 +8,5 @@ node_modules/
 worktrees/
 dist/
 coverage/
+/rustygraphify-out/
+/.sloptimize/

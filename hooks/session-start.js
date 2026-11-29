@@ -14,6 +14,8 @@ const {
   rules,
   detectCrewEnsemble,
   formatEnsembleRules,
+  resolveToolingState,
+  formatToolingDirective,
   defaultLevel,
   stateDir,
 } = require('./lib');
@@ -49,6 +51,13 @@ const { selectMemoriesForTurn, DEFAULT_INJECTION_TOKEN_BUDGET } = require('./mem
   const ensembleInfo = detectCrewEnsemble('measureup', cwd, process.env);
 
   const blocks = [formatEnsembleRules(rules(level, persona), ensembleInfo)];
+
+  try {
+    const toolingLine = formatToolingDirective(resolveToolingState(cwd, process.env));
+    if (toolingLine) blocks.push(toolingLine);
+  } catch {
+    // Best-effort tooling status line
+  }
 
   try {
     const ledgerDigest = formatLedgerContext(cwd, process.env, {

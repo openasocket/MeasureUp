@@ -95,6 +95,23 @@ test('8-harness manifests: hooks/hooks.json absent, hooks/claude-hooks.json pres
   assert.equal(pkg.devDependencies, undefined, 'zero dev dependencies required');
   assert.deepStrictEqual(pkg.pi && pkg.pi.extensions, ['./pi-extension/index.js']);
   assert.equal(readJson('pi-extension/package.json').type, 'module');
+
+  // Version parity across every versioned manifest
+  for (const rel of [
+    'crew-persona.json',
+    '.claude-plugin/plugin.json',
+    '.codex-plugin/plugin.json',
+    '.cursor-plugin/plugin.json',
+    '.github/plugin/plugin.json',
+    'gemini-extension.json',
+  ]) {
+    assert.equal(readJson(rel).version, pkg.version, `${rel} version must match package.json (${pkg.version})`);
+  }
+  assert.equal(
+    readJson('.cursor-plugin/marketplace.json').metadata.version,
+    pkg.version,
+    `.cursor-plugin/marketplace.json metadata.version must match package.json (${pkg.version})`
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -706,6 +723,140 @@ test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic regi
     assert.equal(evt.pipelinePriority, 120);
     assert.equal(evt.storeFile, '.measureup.json');
     assert.ok(typeof evt.tsIso === 'string' && !Number.isNaN(Date.parse(evt.tsIso)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6. Crew Canon Sync — Environment-Gated SlopTimize & Graph Navigation Lazy-Load + .gitignore
+// ---------------------------------------------------------------------------
+
+test('SlopTimize & Graph navigation standalone lazy-load contract: env validation, skip/opt-out, zero bloat/local paths & .gitignore protection', () => {
+  // (a) Standalone instructions include compact (<= 4-line) validate-env-first lazy-load contract & opt-out/skip rules
+  const requiredTokens = [
+    'CREW_SLOPTIMIZE_MODE=disabled',
+    'ST_DISABLED=1',
+    'command -v st',
+    'sloptimize.md',
+    '$CREW_SLOPTIMIZE_PROMPT',
+    'executiveModel.sloptimizePromptPath',
+    'ordinary commands',
+    'zero `st` prefixing',
+    'CREW_GRAPH_NAVIGATION_MODE=disabled',
+    'command -v st rustygraphify',
+    'test -f rustygraphify-out/graph.json',
+    'st graph stats',
+    'graph-navigation.md',
+    '$CREW_GRAPH_NAVIGATION_PROMPT',
+    'executiveModel.graphNavigationPromptPath',
+    '$CREW_CONFIG_DIR/registry.json',
+    'skip cleanly',
+  ];
+
+  for (const rel of ['AGENTS.md', 'skills/measureup/SKILL.md', 'skills/measureup-track/SKILL.md']) {
+    const text = readText(rel).replace(/\r\n/g, '\n');
+    for (const token of requiredTokens) {
+      assert.ok(text.includes(token), `${rel} missing tooling/graph-nav lazy-load token: ${token}`);
+    }
+    assert.match(
+      text,
+      /skip\s+non-code\/single-file\/unconfigured\s+repos/i,
+      `${rel} missing explicit skip-on-non-code/unconfigured-repo rule`
+    );
+    assert.match(
+      text,
+      /only\s+(?:if|when)\s+active/i,
+      `${rel} missing conditional active-only lazy-load gate`
+    );
+  }
+
+  // Verify the AGENTS.md Tooling & Graph Navigation section itself stays strictly <= 4 lines (zero prompt bloat)
+  const agentsText = readText('AGENTS.md').replace(/\r\n/g, '\n');
+  const sectionMatch = agentsText.match(
+    /## Tooling & Graph Navigation \(Lazy-Load\)\n([\s\S]*?)(?=\n## |\n*$)/
+  );
+  assert.ok(sectionMatch, 'AGENTS.md missing ## Tooling & Graph Navigation (Lazy-Load) section');
+  const sectionLines = sectionMatch[0].trim().split('\n');
+  assert.ok(
+    sectionLines.length <= 4,
+    `AGENTS.md Tooling & Graph Navigation section has ${sectionLines.length} lines (> 4-line cap)`
+  );
+
+  // (b) Zero eager full-guide prompt bloat & zero hardcoded local home paths across committed instruction files
+  const eagerBloatPatterns = [
+    'Crew Graph Navigation (On-Demand Tool Guide)',
+    'On-Demand Token-Savings Tool Guide',
+    'st rustygraphify query',
+    'st rustygraphify explain',
+    'st rustygraphify scan --update --no-llm',
+    'st graph query SYMBOL',
+    'st search --no-graph',
+    'st tee --key',
+    'st gain --history',
+  ];
+  const localPathRe = new RegExp('/Us' + 'ers/|/ho' + 'me/', 'i');
+  const instructionFiles = [
+    'AGENTS.md',
+    'agents/measureup.md',
+    'agents/measureup-auditor.md',
+    'rules/measureup.mdc',
+    '.github/copilot-instructions.md',
+    'skills/measureup/SKILL.md',
+    'skills/measureup-track/SKILL.md',
+    'skills/measureup-experiment/SKILL.md',
+    'skills/measureup-economics/SKILL.md',
+    'skills/measureup-report/SKILL.md',
+    'skills/measureup-memory/SKILL.md',
+  ];
+  for (const rel of instructionFiles) {
+    const content = readText(rel);
+    for (const bloat of eagerBloatPatterns) {
+      assert.equal(
+        content.includes(bloat),
+        false,
+        `Eager full-guide graph-navigation bloat "${bloat}" found in ${rel}`
+      );
+    }
+    assert.equal(
+      localPathRe.test(content),
+      false,
+      `Hardcoded local home path found in ${rel}`
+    );
+  }
+
+  // (c) .gitignore protects /rustygraphify-out/ and /.sloptimize/ (static line check + hermetic git check-ignore verification)
+  const gitignoreText = readText('.gitignore').replace(/\r\n/g, '\n');
+  const gitignoreLines = gitignoreText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  assert.ok(
+    gitignoreLines.includes('/rustygraphify-out/'),
+    '.gitignore must explicitly include /rustygraphify-out/'
+  );
+  assert.ok(
+    gitignoreLines.includes('/.sloptimize/'),
+    '.gitignore must explicitly include /.sloptimize/'
+  );
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-gitignore-graph-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, '.gitignore'), gitignoreText, 'utf8');
+    fs.mkdirSync(path.join(tmp, 'rustygraphify-out'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'rustygraphify-out', 'graph.json'), '{"nodes":[]}\n', 'utf8');
+    fs.mkdirSync(path.join(tmp, '.sloptimize'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.sloptimize', 'state.json'), '{}\n', 'utf8');
+
+    // git check-ignore exits 0 when the paths are ignored
+    execFileSync('git', ['check-ignore', '-q', 'rustygraphify-out/graph.json'], { cwd: tmp });
+    execFileSync('git', ['check-ignore', '-q', '.sloptimize/state.json'], { cwd: tmp });
+    const status = execFileSync('git', ['status', '--porcelain', '--', 'rustygraphify-out', '.sloptimize'], {
+      cwd: tmp,
+      encoding: 'utf8',
+    }).trim();
+    assert.equal(status, '', 'rustygraphify-out/ and .sloptimize/ artifacts must remain ignored by git');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
