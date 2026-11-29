@@ -629,7 +629,7 @@ test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic regi
   assert.equal(manifest.squad, 'growth');
   assert.equal(manifest.pipelinePriority, 120);
   assert.equal(manifest.storeFile, '.measureup.json');
-  assert.equal(manifest.wireEnvelope, '[MEASUREUP-METRIC]');
+  assert.equal(manifest.wireEnvelope, '[MEASUREUP-SCORECARD]');
   assert.deepStrictEqual(manifest.alterEgos, [
     { id: 'dave', name: 'Delta Dave' },
     { id: 'dana', name: 'Delta Dana' },

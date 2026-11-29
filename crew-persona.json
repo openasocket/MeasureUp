@@ -7,7 +7,7 @@
   "squad": "growth",
   "pipelinePriority": 120,
   "storeFile": ".measureup.json",
-  "wireEnvelope": "[MEASUREUP-METRIC]",
+  "wireEnvelope": "[MEASUREUP-SCORECARD]",
   "alterEgos": [
     {
       "id": "dave",
