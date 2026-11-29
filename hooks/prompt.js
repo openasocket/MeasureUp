@@ -21,6 +21,8 @@ const {
   rules,
   detectCrewEnsemble,
   formatEnsembleRules,
+  resolveToolingState,
+  formatToolingDirective,
   stateDir,
   defaultLevel,
 } = require('./lib');
@@ -471,9 +473,13 @@ function _buildActivationFullContext(input, env, ensembleInfo, level) {
     }
   } catch { /* fallback to rules */ }
   try {
-    return typeof formatEnsembleRules === 'function'
-      ? formatEnsembleRules(rules(level), ensembleInfo)
-      : rules(level);
+    const base =
+      typeof formatEnsembleRules === 'function'
+        ? formatEnsembleRules(rules(level), ensembleInfo)
+        : rules(level);
+    const cwd = (input && input.cwd) || process.cwd();
+    const toolingLine = formatToolingDirective(resolveToolingState(cwd, env || process.env));
+    return toolingLine ? `${base}\n\n${toolingLine}` : base;
   } catch {
     return '';
   }
@@ -617,9 +623,11 @@ async function main() {
     return;
   }
   const ensembleInfo = detectCrewEnsemble('measureup', cwd, process.env);
+  const toolingLine = formatToolingDirective(resolveToolingState(cwd, process.env));
+  const rulesText = formatEnsembleRules(rules(next, persona), ensembleInfo);
   emitContext(
     'UserPromptSubmit',
-    `MEASUREUP level is now ${next}. Confirm in one short line.\n\n${formatEnsembleRules(rules(next, persona), ensembleInfo)}`
+    `MEASUREUP level is now ${next}. Confirm in one short line.\n\n${rulesText}${toolingLine ? `\n\n${toolingLine}` : ''}`
   );
 }
 

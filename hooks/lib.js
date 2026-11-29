@@ -29,6 +29,10 @@ const DEFAULT_LEVEL = 'full';
 const PERSONAS = ['dana', 'dave'];
 const DEFAULT_PERSONA = 'dana';
 const MAX_INPUT = 4 * 1024 * 1024;
+const VALID_TOOLING_MODES = new Set(['auto', 'enabled', 'disabled']);
+const SAFE_BIN_NAME_RE = /^[A-Za-z0-9._-]+$/;
+const TOOLING_CONTROL_RE = /[\r\n\0]/;
+const MAX_CREW_REGISTRY_BYTES = 1024 * 1024;
 
 let atomicNonce = 0;
 
@@ -352,14 +356,187 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   );
 }
 
+function normalizeToolingMode(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const v = String(value).trim().toLowerCase();
+  if (v === 'true' || v === 'on' || v === '1' || v === 'yes') return 'enabled';
+  if (v === 'false' || v === 'off' || v === '0' || v === 'no') return 'disabled';
+  return VALID_TOOLING_MODES.has(v) ? v : null;
+}
+
+function sanitizePromptPath(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || TOOLING_CONTROL_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function findExecutableOnPath(binName, env = process.env) {
+  if (typeof binName !== 'string' || !SAFE_BIN_NAME_RE.test(binName)) return null;
+  const effectiveEnv = env && typeof env === 'object' ? env : process.env;
+  const pathVar = effectiveEnv.PATH || effectiveEnv.Path || '';
+  if (!pathVar) return null;
+  const dirs = String(pathVar).split(path.delimiter).filter(Boolean);
+  const exts =
+    process.platform === 'win32'
+      ? String(effectiveEnv.PATHEXT || '.EXE;.CMD;.BAT')
+          .split(';')
+          .map((e) => e.trim())
+          .filter(Boolean)
+      : [''];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate =
+        process.platform === 'win32' && ext && !binName.toLowerCase().endsWith(ext.toLowerCase())
+          ? path.join(dir, `${binName}${ext}`)
+          : path.join(dir, binName);
+      try {
+        const st = fs.statSync(candidate);
+        if (!st.isFile()) continue;
+        if (process.platform !== 'win32') {
+          fs.accessSync(candidate, fs.constants.X_OK);
+        }
+        return candidate;
+      } catch {
+        // Keep scanning PATH
+      }
+    }
+  }
+  return null;
+}
+
+function readCrewRegistryTooling(env = process.env) {
+  try {
+    const regPath = path.join(crewConfigDir(env), 'registry.json');
+    const st = fs.lstatSync(regPath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_CREW_REGISTRY_BYTES) {
+      return {};
+    }
+    const parsed = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    const execModel = parsed && typeof parsed === 'object' ? parsed.executiveModel : null;
+    if (!execModel || typeof execModel !== 'object') return {};
+    const ti =
+      execModel.toolingIntegration && typeof execModel.toolingIntegration === 'object'
+        ? execModel.toolingIntegration
+        : {};
+    return {
+      sloptimize: normalizeToolingMode(ti.sloptimize),
+      graphNavigation: normalizeToolingMode(ti.graphNavigation),
+      sloptimizePromptPath: sanitizePromptPath(ti.sloptimizePromptPath || execModel.sloptimizePromptPath),
+      graphNavigationPromptPath: sanitizePromptPath(
+        ti.graphNavigationPromptPath || execModel.graphNavigationPromptPath
+      ),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function resolveToolingState(cwd = process.cwd(), env = process.env) {
+  const effectiveEnv = env && typeof env === 'object' ? env : process.env;
+  const cfg = readConfig(effectiveEnv);
+  const cfgTooling = cfg && typeof cfg.tooling === 'object' && cfg.tooling ? cfg.tooling : {};
+  const crewReg = readCrewRegistryTooling(effectiveEnv);
+
+  const stDisabledEnv =
+    effectiveEnv.ST_DISABLED === '1' ||
+    String(effectiveEnv.ST_DISABLED || '').trim().toLowerCase() === 'true' ||
+    effectiveEnv.CREW_SLOPTIMIZE_ENABLED === '0';
+  const graphDisabledEnv = effectiveEnv.CREW_GRAPH_NAVIGATION_ENABLED === '0';
+
+  const sloptimizeMode =
+    normalizeToolingMode(effectiveEnv.CREW_SLOPTIMIZE_MODE) ||
+    normalizeToolingMode(cfgTooling.sloptimize) ||
+    crewReg.sloptimize ||
+    'auto';
+
+  const graphNavigationMode =
+    normalizeToolingMode(effectiveEnv.CREW_GRAPH_NAVIGATION_MODE) ||
+    normalizeToolingMode(cfgTooling.graphNavigation) ||
+    crewReg.graphNavigation ||
+    'auto';
+
+  const stBin = findExecutableOnPath('st', effectiveEnv);
+  const rustygraphifyBin = findExecutableOnPath('rustygraphify', effectiveEnv);
+  const hasLocalGraph = Boolean(cwd && fs.existsSync(path.join(cwd, 'rustygraphify-out', 'graph.json')));
+  const hasSlopServer = Boolean(
+    (effectiveEnv.SLOP_SERVER_URL && String(effectiveEnv.SLOP_SERVER_URL).trim()) ||
+      (cwd && fs.existsSync(path.join(cwd, '.sloptimize')))
+  );
+
+  let sloptimizeActive = false;
+  let sloptimizeReason = 'st-absent';
+  if (stDisabledEnv) {
+    sloptimizeReason = 'ST_DISABLED=1';
+  } else if (sloptimizeMode === 'disabled') {
+    sloptimizeReason = 'disabled';
+  } else if (stBin) {
+    sloptimizeActive = true;
+    sloptimizeReason = 'active';
+  }
+
+  let graphNavigationActive = false;
+  let graphNavigationReason = 'repo-unconfigured';
+  if (graphDisabledEnv || graphNavigationMode === 'disabled') {
+    graphNavigationReason = 'disabled';
+  } else if (!stBin && !rustygraphifyBin) {
+    graphNavigationReason = 'tools-absent';
+  } else if (hasLocalGraph || hasSlopServer) {
+    graphNavigationActive = true;
+    graphNavigationReason = hasLocalGraph ? 'graph-local' : 'server-configured';
+  }
+
+  const sloptimizePromptPath = sloptimizeActive
+    ? sanitizePromptPath(effectiveEnv.CREW_SLOPTIMIZE_PROMPT) ||
+      sanitizePromptPath(cfgTooling.sloptimizePromptPath) ||
+      crewReg.sloptimizePromptPath ||
+      null
+    : null;
+
+  const graphNavigationPromptPath = graphNavigationActive
+    ? sanitizePromptPath(effectiveEnv.CREW_GRAPH_NAVIGATION_PROMPT) ||
+      sanitizePromptPath(cfgTooling.graphNavigationPromptPath) ||
+      crewReg.graphNavigationPromptPath ||
+      null
+    : null;
+
+  return {
+    sloptimizeMode,
+    graphNavigationMode,
+    sloptimizeActive,
+    sloptimizeReason,
+    graphNavigationActive,
+    graphNavigationReason,
+    stDetected: Boolean(stBin),
+    rustygraphifyDetected: Boolean(rustygraphifyBin),
+    hasLocalGraph,
+    hasSlopServer,
+    sloptimizePromptPath,
+    graphNavigationPromptPath,
+  };
+}
+
+function formatToolingDirective(state) {
+  if (!state || typeof state !== 'object') return '';
+  const stPart = state.sloptimizeActive
+    ? 'st=on (prefix cmds with st; lazy-load $CREW_SLOPTIMIZE_PROMPT if needed)'
+    : `st=off (${state.sloptimizeReason}; ordinary cmds, zero st prefixing)`;
+  const gnPart = state.graphNavigationActive
+    ? 'graph-nav=on (lazy-load $CREW_GRAPH_NAVIGATION_PROMPT for cross-file audits)'
+    : `graph-nav=off (${state.graphNavigationReason}; ordinary search)`;
+  return `Tooling: ${stPart} · ${gnPart}`;
+}
+
 module.exports = {
   LEVELS,
   DEFAULT_LEVEL,
   PERSONAS,
   DEFAULT_PERSONA,
   MAX_INPUT,
+  VALID_TOOLING_MODES,
   normalizeLevel,
   normalizePersona,
+  normalizeToolingMode,
   personaLabel,
   homeDir,
   configBase,
@@ -368,6 +545,10 @@ module.exports = {
   telemetryDir,
   configPath,
   readConfig,
+  findExecutableOnPath,
+  readCrewRegistryTooling,
+  resolveToolingState,
+  formatToolingDirective,
   defaultLevel,
   defaultPersona,
   stateDir,
