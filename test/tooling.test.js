@@ -66,6 +66,7 @@ test('tooling CLI flags: parseCliArgs accepts all valid tri-state forms & reject
     noPull: false,
     sloptimizeMode: undefined,
     graphNavigationMode: undefined,
+    antigravityMode: undefined,
   });
 
   assert.equal(installer.parseCliArgs(['--sloptimize']).sloptimizeMode, 'enabled');
