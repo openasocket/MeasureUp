@@ -3,6 +3,12 @@
 
 const { migrateCodexConfig } = require('./codex-config');
 const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
+const {
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
+} = require('./antigravity-mode');
 /**
  * MeasureUp (Delta Dana / Delta Dave) Cross-Platform Hermetic 8-Harness Installer & Updater
  *
@@ -328,6 +334,7 @@ function parseCliArgs(argv = []) {
     noPull: false,
     sloptimizeMode: undefined,
     graphNavigationMode: undefined,
+    antigravityMode: undefined,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -352,6 +359,13 @@ function parseCliArgs(argv = []) {
         throw new Error('Invalid --graph-nav: expected auto, enabled, or disabled');
       }
       opts.graphNavigationMode = normalizeToolingMode(rawVal, '--graph-nav');
+    } else if (arg === '--antigravity-skills') opts.antigravityMode = 'skills';
+    else if (arg === '--antigravity-agents') opts.antigravityMode = 'agents';
+    else if (arg === '--antigravity-mode') {
+      throw new Error('Invalid --antigravity-mode: expected skills or agents');
+    } else if (arg.startsWith('--antigravity-mode=')) {
+      const rawVal = arg.slice('--antigravity-mode='.length);
+      opts.antigravityMode = normalizeAntigravityMode(rawVal, '--antigravity-mode', { requireValue: true });
     } else {
       throw new Error(`Unknown installer option: ${String(arg).slice(0, 80)}`);
     }
@@ -1461,6 +1475,7 @@ function syncGrok(binPath, home, version, commitSha, opts) {
 function syncAntigravity(binPath, home, version, opts) {
   const agyPluginsRoot = path.join(home, '.gemini', 'config', 'plugins');
   const agyPluginDir = path.join(agyPluginsRoot, PLUGIN_ID);
+  const antigravityMode = resolveAntigravityMode(opts, opts && opts.env);
   const hasDir = fs.existsSync(agyPluginsRoot);
   if (!binPath && !hasDir) {
     return { harness: 'Antigravity CLI', detected: false, action: 'skipped (not installed)' };
@@ -1470,7 +1485,8 @@ function syncAntigravity(binPath, home, version, opts) {
       harness: 'Antigravity CLI',
       detected: true,
       binary: binPath || agyPluginDir,
-      action: `would sync ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version}`,
+      antigravityMode,
+      action: `would sync ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version} (mode=${antigravityMode})`,
     };
   }
 
@@ -1479,14 +1495,22 @@ function syncAntigravity(binPath, home, version, opts) {
     runCliSafe(binPath, ['plugin', 'install', REPO_URL], opts.env);
     actions.push('CLI synced');
   }
+  let syncedPluginDir = false;
   if (hasDir || fs.existsSync(agyPluginDir) || binPath) {
     copyTreeFiltered(ROOT, agyPluginDir);
     actions.push(`synced ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version}`);
+    syncedPluginDir = true;
+  }
+  if (syncedPluginDir || fs.existsSync(agyPluginDir)) {
+    applyAntigravityPluginMode(agyPluginDir, antigravityMode);
+    syncAntigravityGlobalRule(home, antigravityMode);
+    actions.push(`mode=${antigravityMode}`);
   }
   return {
     harness: 'Antigravity CLI',
     detected: true,
     binary: binPath || agyPluginDir,
+    antigravityMode,
     action: actions.join(' · '),
   };
 }
@@ -1646,6 +1670,7 @@ function syncAllHarnesses(options = {}) {
   });
   const effectiveEnv =
     toolingResolved.sloptimize === 'disabled' ? { ...env, ST_DISABLED: '1' } : env;
+  const antigravityMode = resolveAntigravityMode(options, effectiveEnv);
 
   if (!dryRun && !noPull && options.pull === true) {
     maybePullLatest(effectiveEnv, ROOT);
@@ -1667,7 +1692,7 @@ function syncAllHarnesses(options = {}) {
     kilo: findBinaryOnPath('kilo', effectiveEnv),
   };
 
-  const opts = { env: effectiveEnv, dryRun, noPull };
+  const opts = { env: effectiveEnv, dryRun, noPull, antigravityMode };
   const results = [
     syncClaudeCode(bins.claude, home, version, commitSha, opts),
     syncCodex(bins.codex, home, version, opts),
@@ -1700,6 +1725,7 @@ function syncAllHarnesses(options = {}) {
     platform: `${process.platform} (${os.arch()})`,
     dryRun,
     noPull,
+    antigravityMode,
     results,
     registry,
     tooling,
@@ -1721,6 +1747,9 @@ function formatSyncReport(report) {
   lines.push(
     `  Harnesses synced : ${detectedCount} / ${(report.results || []).length} compatible AI coding harnesses detected`
   );
+  if (report.antigravityMode) {
+    lines.push(`  Antigravity mode : ${report.antigravityMode}`);
+  }
   if (report.registry) {
     const regIcon = report.registry.dryRun ? '○' : '✓';
     lines.push(`  Persona registry : ${regIcon} ${report.registry.action}`);
@@ -1750,6 +1779,10 @@ function printHelp() {
       '  --graph-nav[=auto|enabled|disabled]',
       '                                    Configure RustyGraphify graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
       '  --no-graph-nav                    Disable graph-navigation lazy-load cleanly',
+      '  --antigravity-mode=<skills|agents>',
+      '                                    Configure Antigravity 1x skills vs 4x custom agents mode (default: CREW_ANTIGRAVITY_MODE or skills)',
+      '  --antigravity-skills              Shortcut for --antigravity-mode=skills (1x quota mode)',
+      '  --antigravity-agents              Shortcut for --antigravity-mode=agents (native 4x custom agents)',
       '  --help, -h                        Show this help message',
       '',
     ].join('\n')
@@ -1777,6 +1810,7 @@ if (require.main === module) {
       pull: !cliOpts.noPull && !cliOpts.dryRun,
       sloptimizeMode: cliOpts.sloptimizeMode,
       graphNavigationMode: cliOpts.graphNavigationMode,
+      antigravityMode: cliOpts.antigravityMode,
     });
   } catch (err) {
     process.stderr.write(`Error: ${err && err.message ? err.message : String(err)}\n`);
@@ -1792,6 +1826,11 @@ if (require.main === module) {
 module.exports = {
   syncCursorHarness,
   mergeCursorHooksJson,
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
+  syncAntigravity,
   PLUGIN_ID,
   REPO_SLUG,
   REPO_URL,
