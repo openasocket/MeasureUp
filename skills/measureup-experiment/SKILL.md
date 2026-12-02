@@ -1,6 +1,6 @@
 ---
 name: measureup-experiment
-description: "Branch 2 of MeasureUp (Delta Dana / Delta Dave): A/B Statistical Rigor, Power/MDE, Sample Ratio Mismatch (SRM), Cohort Integrity & crew-bench Paired Inference enforcing the Statistically-Honest gate. Computes per-arm sample floors, chi-square SRM (p < 0.01 hard invalidation), two-sided 95% confidence intervals, bans early-peeking winners, replaces blended averages with cohort retention and median + IQR variance across 3-arm crew-bench paired runs (N = 3-5), emits [CREW-PUSHBACK severity=critical] on premature winner calls, and writes verdicts to .measureup.json experiments[]."
+description: "Run A/B power/MDE, chi-square SRM (p >= 0.01), 95% CIs, cohorts, and median+IQR checks for the Statistically-Honest gate."
 argument-hint: "[exp-id|power|srm|cohort|crew-bench|audit]"
 disable-model-invocation: true
 ---

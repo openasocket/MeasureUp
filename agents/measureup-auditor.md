@@ -1,6 +1,11 @@
 ---
 name: measureup-auditor
 description: "Delta Dana / Delta Dave (MeasureUp) Read-Only Analytics, Experiment-Power, crew-bench, Unit-Economics & DomainCraft Compression Auditor subagent. Inspects event schemas, A/B sample/SRM/median+IQR records, LLM & cloud COGS, read-only .ai-audit/ VV provenance, crew-bench 5-gate regressions, and DomainCraft compression + INV-DC-03 deep-audit sampling without modifying product source code, .measureup.json, .crew.json, or sibling stores, emitting a crisp [MEASUREUP-METRIC] (and [CREW-PUSHBACK] when blocked) audit report."
+disallowedTools: Agent, Task, TeamCreate, Write, Edit, MultiEdit, NotebookEdit
+permissionMode: plan
+maxTurns: 20
+model: sonnet
+effort: low
 ---
 
 # MeasureUp Read-Only Auditor Subagent (`Delta Dana / Delta Dave`)

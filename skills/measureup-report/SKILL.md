@@ -1,6 +1,6 @@
 ---
 name: measureup-report
-description: "Reporting & Canonical Wire Emitter for MeasureUp (Delta Dana / Delta Dave): emits all 3 canonical Crew interop envelopes ([MEASUREUP-METRIC] with mandatory 3-line footer, executive [CREW-PUSHBACK id=... from=measureup severity=critical|strategic|hard-block] for EscalationFilter & HeadHoncho, and [CREW-SYNC id=... from=measureup] for Crew Universe bridges) plus the standardized 4-Part Morning Metric Brief (Done · Waiting on You · Failed · Cost/Margin), persists verified outcomes to sole-owner .measureup.json, appends sanitized < 4096B LF-only proposals to .rainmaker-inbox.jsonl, and pairs threshold alerts with Crew Spark (✦) (.crew/sparks.yaml)."
+description: "Emit [MEASUREUP-METRIC], [CREW-PUSHBACK], [CREW-SYNC], 4-part Morning Metric Briefs, .measureup.json & .rainmaker-inbox.jsonl updates."
 argument-hint: "[metric|brief|pushback|sync|inbox|spark|all]"
 disable-model-invocation: true
 ---

@@ -1,6 +1,6 @@
 ---
 name: measureup-economics
-description: "Branch 3 of MeasureUp (Delta Dana / Delta Dave): Pricing, LLM & Cloud COGS Unit Economics, Local Control-Plane Token Savings ($0.00), Cross-Family Defect Catch Rate, INV-LLM-07 Watchdog/Review-Loop Churn, Verified Value (VV), crew-bench CI/CD Release Gates & DomainCraft Zero-Noise Compression Telemetry enforcing the Margin-Positive gate. Models full token waterfall COGS (freshInput, cacheRead, cacheWrite, output, reasoning, retries) + cloud/egress per ship ($/Ship), proves localControlPlaneTokens ($0.00) vs estimatedHarnessTokensSaved, crossFamilyDefectCatchRate, and INV-LLM-07 churn, ingests read-only .ai-audit/annotations.jsonl (PRISM) for VV/$ and VV/1M tok, enforces all 5 crew-bench release gates and Memory Learning Curve tracking, audits all 6 DomainCraft Zero-Noise CLI Law rules including <= 40% drill-down and INV-DC-03 1-3% stratified deep-audit sampling, and emits [CREW-PUSHBACK severity=critical] on negative-margin loops or gate breaches."
+description: "Model LLM/cloud COGS, local control-plane savings, VV/$, INV-LLM-07 churn, crew-bench gates & DomainCraft compression (Margin-Positive)."
 argument-hint: "[cogs|margin|control-plane|cross-family|vv|crew-bench|compression|pricing|audit]"
 disable-model-invocation: true
 ---
