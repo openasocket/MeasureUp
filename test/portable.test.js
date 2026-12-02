@@ -64,14 +64,17 @@ test('8-harness manifests: hooks/hooks.json absent, hooks/claude-hooks.json pres
   const claudePlugin = readJson('.claude-plugin/plugin.json');
   assert.deepStrictEqual(claudePlugin.hooks, ['./hooks/claude-hooks.json']);
 
-  // OpenAI Codex manifest MUST declare hooks: "./hooks/claude-hooks.json"
+  // OpenAI Codex manifest MUST NOT declare dead hooks (Codex plugin_hooks is removed)
   const codexPlugin = readJson('.codex-plugin/plugin.json');
-  assert.equal(codexPlugin.hooks, './hooks/claude-hooks.json');
+  assert.equal(Object.prototype.hasOwnProperty.call(codexPlugin, 'hooks'), false);
+
+  // Stray skills/plugin.json MUST NOT exist (use root plugin.json)
+  assert.equal(fs.existsSync(path.join(ROOT, 'skills', 'plugin.json')), false);
 
   // Manifests that MUST NOT contain a hooks key
   for (const rel of [
     'plugin.json',
-    'skills/plugin.json',
+    '.codex-plugin/plugin.json',
     '.github/plugin/plugin.json',
     '.grok-plugin/marketplace.json',
     'gemini-extension.json',
@@ -87,7 +90,10 @@ test('8-harness manifests: hooks/hooks.json absent, hooks/claude-hooks.json pres
 
   // Harness-specific bindings
   assert.equal(readJson('gemini-extension.json').contextFileName, 'AGENTS.md');
-  assert.equal(readJson('.grok-plugin/marketplace.json').plugins[0].source, './skills');
+  assert.equal(readJson('.grok-plugin/marketplace.json').plugins[0].source, './');
+  const rootPlugin = readJson('plugin.json');
+  assert.equal(rootPlugin.skills, './skills');
+  assert.equal(rootPlugin.agents, './agents');
 
   const pkg = readJson('package.json');
   assert.equal(pkg.name, 'measureup');
@@ -98,6 +104,7 @@ test('8-harness manifests: hooks/hooks.json absent, hooks/claude-hooks.json pres
 
   // Version parity across every versioned manifest
   for (const rel of [
+    'plugin.json',
     'crew-persona.json',
     '.claude-plugin/plugin.json',
     '.codex-plugin/plugin.json',
@@ -143,13 +150,18 @@ test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored br
     'pi-extension/index.js',
     'agents/measureup.md',
     'agents/measureup-auditor.md',
-    'skills/plugin.json',
     'skills/measureup/SKILL.md',
+    'skills/measureup/agents/openai.yaml',
     'skills/measureup-track/SKILL.md',
+    'skills/measureup-track/agents/openai.yaml',
     'skills/measureup-experiment/SKILL.md',
+    'skills/measureup-experiment/agents/openai.yaml',
     'skills/measureup-economics/SKILL.md',
+    'skills/measureup-economics/agents/openai.yaml',
     'skills/measureup-report/SKILL.md',
+    'skills/measureup-report/agents/openai.yaml',
     'skills/measureup-memory/SKILL.md',
+    'skills/measureup-memory/agents/openai.yaml',
     'hooks/lib.js',
     'hooks/ensemble.js',
     'hooks/ledger.js',
@@ -279,7 +291,6 @@ test('AGENTS.md <= 110 lines, SKILL.md verbatim parity, shared pitch, README <pi
   // Shared pitch parity across all manifests and README.md
   assert.equal(readJson('package.json').description, SHARED_PITCH);
   assert.equal(readJson('plugin.json').description, SHARED_PITCH);
-  assert.equal(readJson('skills/plugin.json').description, SHARED_PITCH);
   assert.equal(readJson('gemini-extension.json').description, SHARED_PITCH);
   assert.equal(readJson('.claude-plugin/plugin.json').description, SHARED_PITCH);
   assert.equal(readJson('.claude-plugin/marketplace.json').description, SHARED_PITCH);
@@ -384,6 +395,7 @@ test('Forbidden internal/legacy terms & zero local home/workspace paths across t
 
   for (const rel of tracked) {
     if (!/\.(md|json|ya?ml|c?js|mjs)$/i.test(rel)) continue;
+    if (!fs.existsSync(path.join(ROOT, rel))) continue;
     const text = readText(rel);
     assert.equal(
       concreteLocalPathRe.test(text),

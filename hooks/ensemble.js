@@ -11,6 +11,104 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const SUPPORTED_ENSEMBLE_HARNESSES = [
+  'claude',
+  'codex',
+  'copilot',
+  'grok',
+  'antigravity',
+  'gemini',
+  'pi',
+  'opencode',
+  'cursor',
+];
+
+const HARNESS_ALIASES = Object.freeze({
+  claude: 'claude',
+  'claude-code': 'claude',
+  claudecode: 'claude',
+  codex: 'codex',
+  'openai-codex': 'codex',
+  grok: 'grok',
+  'grok-cli': 'grok',
+  antigravity: 'antigravity',
+  agy: 'antigravity',
+  'antigravity-cli': 'antigravity',
+  cursor: 'cursor',
+  'cursor-agent': 'cursor',
+  copilot: 'copilot',
+  'github-copilot': 'copilot',
+  gemini: 'gemini',
+  'gemini-cli': 'gemini',
+  pi: 'pi',
+  omp: 'pi',
+  'oh-my-pi': 'pi',
+  opencode: 'opencode',
+  kilo: 'opencode',
+  kilocode: 'opencode',
+  crew: 'crew',
+  'crew-app': 'crew',
+});
+
+/**
+ * Layer 2 (<1 ms) runtime harness detection. Zero filesystem reads, zero child processes.
+ * Precedence:
+ *   1. CREW_HARNESS explicit override
+ *   2. Active harness runtime environment variables
+ *   3. null (standalone / unknown)
+ */
+function detectHarness(env = process.env) {
+  const safe = env && typeof env === 'object' ? env : {};
+  const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+  if (nonEmpty(safe.CREW_HARNESS)) {
+    const key = String(safe.CREW_HARNESS).trim().toLowerCase().replace(/[_\s]+/g, '-');
+    return HARNESS_ALIASES[key] || (SUPPORTED_ENSEMBLE_HARNESSES.includes(key) ? key : key);
+  }
+  if (nonEmpty(safe.CLAUDE_PLUGIN_ROOT) || nonEmpty(safe.CLAUDECODE) || nonEmpty(safe.CLAUDE_CODE_ENTRYPOINT)) {
+    return 'claude';
+  }
+  if (nonEmpty(safe.CODEX_THREAD_ID) || nonEmpty(safe.CODEX_SANDBOX) || nonEmpty(safe.CODEX_CI)) {
+    return 'codex';
+  }
+  if (nonEmpty(safe.GROK_SESSION_ID) || nonEmpty(safe.GROK_WORKSPACE_ROOT) || nonEmpty(safe.GROK_HOOK_EVENT)) {
+    return 'grok';
+  }
+  if (nonEmpty(safe.ANTIGRAVITY_CLI) || nonEmpty(safe.ANTIGRAVITY_AGENT) || nonEmpty(safe.AGY_SESSION_ID)) {
+    return 'antigravity';
+  }
+  if (nonEmpty(safe.CURSOR_PLUGIN_ROOT) || nonEmpty(safe.CURSOR_TRACE_ID)) {
+    return 'cursor';
+  }
+  if (nonEmpty(safe.COPILOT_CLI) || nonEmpty(safe.GITHUB_COPILOT_CLI)) {
+    return 'copilot';
+  }
+  if (nonEmpty(safe.GEMINI_CLI) || nonEmpty(safe.GEMINI_EXTENSION_ROOT)) {
+    return 'gemini';
+  }
+  if (nonEmpty(safe.PI_CODING_AGENT_DIR) || nonEmpty(safe.OMP_SESSION_ID)) {
+    return 'pi';
+  }
+  if (nonEmpty(safe.OPENCODE_SESSION_ID) || nonEmpty(safe.KILO_SESSION_ID)) {
+    return 'opencode';
+  }
+  if (nonEmpty(safe.CREW_APP) || nonEmpty(safe.CREW_RUN_ID)) {
+    return 'crew';
+  }
+  return null;
+}
+
+function safeHasPrefixEntry(dir, prefix) {
+  try {
+    if (!fs.existsSync(dir)) return false;
+    return fs.readdirSync(dir).some((entry) => {
+      const lower = String(entry).toLowerCase();
+      return lower === prefix || lower.startsWith(`${prefix}-`) || lower.startsWith(`${prefix}.`);
+    });
+  } catch {
+    return false;
+  }
+}
+
 const CREW_PIPELINE_ORDER = [
   'headhoncho',
   'rainmaker',
@@ -405,7 +503,18 @@ function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = pro
   const home = getHomeDir(effectiveEnv);
   const claudeRoot = effectiveEnv.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const codexRoot = effectiveEnv.CODEX_HOME || path.join(home, '.codex');
+  const copilotRoot = path.join(home, '.copilot');
+  const grokRoot = path.join(home, '.grok');
+  const piExtDir = path.join(home, '.pi', 'agent', 'extensions');
+  const piSkillsDir = path.join(home, '.pi', 'agent', 'skills');
+  const ompExtDir = path.join(home, '.omp', 'agent', 'extensions');
   const xdgConfig = effectiveEnv.XDG_CONFIG_HOME || path.join(home, '.config');
+  const openCodeXdgPlugins = path.join(xdgConfig, 'opencode', 'plugins');
+  const openCodeConfigPlugins = path.join(home, '.config', 'opencode', 'plugins');
+  const openCodeDotPlugins = path.join(home, '.opencode', 'plugins');
+  const cursorBase = effectiveEnv.CURSOR_CONFIG_DIR
+    ? path.resolve(String(effectiveEnv.CURSOR_CONFIG_DIR))
+    : path.join(home, '.cursor');
   const detected = new Set();
 
   if (registry.peersById[normalizedSelf] || PERSONA_ID_RE.test(normalizedSelf)) {
@@ -417,72 +526,159 @@ function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = pro
     detected.add(regId);
   }
 
+  // Layer 2 (<1 ms) harness scoping: when running inside a known harness, scan ONLY that
+  // harness's config/plugin dir (+ current workspace stores) instead of stat'ing all harnesses.
+  // If CREW_HARNESS is not explicitly forced and the ambient harness root doesn't exist in this
+  // HOME (e.g., running cross-harness tests from inside an Antigravity/Claude shell), fall back.
+  const activeHarness = detectHarness(effectiveEnv);
+  const explicitOverride = Boolean(
+    effectiveEnv && effectiveEnv.CREW_HARNESS && String(effectiveEnv.CREW_HARNESS).trim()
+  );
+  const harnessRootExists = (h) => {
+    switch (h) {
+      case 'claude': return fs.existsSync(claudeRoot);
+      case 'codex': return fs.existsSync(codexRoot);
+      case 'copilot': return fs.existsSync(copilotRoot);
+      case 'grok': return fs.existsSync(grokRoot);
+      case 'antigravity': return fs.existsSync(path.join(home, '.gemini', 'config', 'plugins'));
+      case 'gemini': return fs.existsSync(path.join(home, '.gemini', 'extensions'));
+      case 'pi': return fs.existsSync(path.join(home, '.pi')) || fs.existsSync(path.join(home, '.omp'));
+      case 'opencode':
+        return (
+          fs.existsSync(openCodeXdgPlugins) ||
+          fs.existsSync(openCodeConfigPlugins) ||
+          fs.existsSync(openCodeDotPlugins)
+        );
+      case 'cursor': return fs.existsSync(cursorBase);
+      default: return false;
+    }
+  };
+  const scopedHarness =
+    activeHarness &&
+    SUPPORTED_ENSEMBLE_HARNESSES.includes(activeHarness) &&
+    (explicitOverride || harnessRootExists(activeHarness))
+      ? activeHarness
+      : null;
+  const shouldScan = (h) => !scopedHarness || scopedHarness === h;
+
   let claudeEnabled = null;
-  const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
-  if (fs.existsSync(claudeSettingsPath)) {
-    try {
-      const settings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
-      if (settings && settings.enabledPlugins && typeof settings.enabledPlugins === 'object') {
-        claudeEnabled = settings.enabledPlugins;
+  if (shouldScan('claude')) {
+    const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
+    if (fs.existsSync(claudeSettingsPath)) {
+      try {
+        const settings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
+        if (settings && settings.enabledPlugins && typeof settings.enabledPlugins === 'object') {
+          claudeEnabled = settings.enabledPlugins;
+        }
+      } catch {
+        // Ignore malformed settings.json
       }
-    } catch {
-      // Ignore malformed settings.json
     }
   }
 
   let grokEntries = null;
-  const grokInstalledDir = path.join(home, '.grok', 'installed-plugins');
-  if (fs.existsSync(grokInstalledDir)) {
-    try {
-      grokEntries = fs.readdirSync(grokInstalledDir).map((entry) => entry.toLowerCase());
-    } catch {
-      grokEntries = [];
+  if (shouldScan('grok')) {
+    const grokInstalledDir = path.join(grokRoot, 'installed-plugins');
+    if (fs.existsSync(grokInstalledDir)) {
+      try {
+        grokEntries = fs.readdirSync(grokInstalledDir).map((entry) => entry.toLowerCase());
+      } catch {
+        grokEntries = [];
+      }
     }
   }
 
   for (const id of registry.peerOrder) {
     if (detected.has(id)) continue;
-    if (claudeEnabled && claudeEnabled[`${id}@${id}`] === true) {
-      detected.add(id);
-      continue;
-    }
-    if (fs.existsSync(path.join(claudeRoot, 'plugins', 'marketplaces', id))) {
-      if (!claudeEnabled || claudeEnabled[`${id}@${id}`] !== false) {
+    // Claude Code
+    if (shouldScan('claude')) {
+      if (claudeEnabled && claudeEnabled[`${id}@${id}`] === true) {
         detected.add(id);
         continue;
       }
+      if (fs.existsSync(path.join(claudeRoot, 'plugins', 'marketplaces', id))) {
+        if (!claudeEnabled || claudeEnabled[`${id}@${id}`] !== false) {
+          detected.add(id);
+          continue;
+        }
+      }
     }
-    if (fs.existsSync(path.join(codexRoot, 'plugins', 'cache', id))) {
+    // OpenAI Codex
+    if (shouldScan('codex') && fs.existsSync(path.join(codexRoot, 'plugins', 'cache', id))) {
       detected.add(id);
       continue;
     }
-    if (fs.existsSync(path.join(home, '.gemini', 'config', 'plugins', id))) {
-      detected.add(id);
-      continue;
-    }
-    if (fs.existsSync(path.join(home, '.gemini', 'extensions', id))) {
-      detected.add(id);
-      continue;
-    }
-    if (grokEntries && grokEntries.some((entry) => entry === id || entry.startsWith(`${id}-`))) {
-      detected.add(id);
-      continue;
-    }
+    // GitHub Copilot CLI
     if (
-      fs.existsSync(path.join(xdgConfig, 'opencode', 'plugins', `${id}.mjs`)) ||
-      fs.existsSync(path.join(home, '.config', 'opencode', 'plugins', `${id}.mjs`))
+      shouldScan('copilot') &&
+      (fs.existsSync(path.join(copilotRoot, 'plugins', id)) ||
+        fs.existsSync(path.join(copilotRoot, 'skills', id)) ||
+        fs.existsSync(path.join(copilotRoot, 'agents', `${id}.md`)) ||
+        fs.existsSync(path.join(copilotRoot, 'agents', `${id}.agent.md`)) ||
+        safeHasPrefixEntry(path.join(copilotRoot, 'installed-plugins'), id))
     ) {
       detected.add(id);
       continue;
     }
-    const storeFile = registry.storeFiles[id];
-    // Cursor IDE / CLI (.cursor/plugins/<id> & .cursor/skills/<id>)
-    const _cursorBase = (env && env.CURSOR_CONFIG_DIR) ? path.resolve(String(env.CURSOR_CONFIG_DIR)) : path.join(home, '.cursor');
-    if (fs.existsSync(path.join(_cursorBase, 'plugins', id)) || fs.existsSync(path.join(_cursorBase, 'skills', id))) {
+    // Antigravity
+    if (shouldScan('antigravity') && fs.existsSync(path.join(home, '.gemini', 'config', 'plugins', id))) {
       detected.add(id);
       continue;
     }
-
+    // Gemini CLI
+    if (shouldScan('gemini') && fs.existsSync(path.join(home, '.gemini', 'extensions', id))) {
+      detected.add(id);
+      continue;
+    }
+    // Grok CLI
+    if (
+      shouldScan('grok') &&
+      ((grokEntries && grokEntries.some((entry) => entry === id || entry.startsWith(`${id}-`))) ||
+        fs.existsSync(path.join(grokRoot, 'plugins', id)))
+    ) {
+      detected.add(id);
+      continue;
+    }
+    // Pi Coding Agent
+    if (
+      shouldScan('pi') &&
+      (fs.existsSync(path.join(piExtDir, id)) ||
+        fs.existsSync(path.join(piExtDir, `${id}.ts`)) ||
+        fs.existsSync(path.join(piExtDir, `${id}.js`)) ||
+        fs.existsSync(path.join(piExtDir, `${id}.mjs`)) ||
+        fs.existsSync(path.join(piSkillsDir, id)) ||
+        fs.existsSync(path.join(ompExtDir, id)))
+    ) {
+      detected.add(id);
+      continue;
+    }
+    // OpenCode
+    if (
+      shouldScan('opencode') &&
+      (fs.existsSync(path.join(openCodeXdgPlugins, `${id}.mjs`)) ||
+        fs.existsSync(path.join(openCodeConfigPlugins, `${id}.mjs`)) ||
+        fs.existsSync(path.join(openCodeConfigPlugins, `${id}.js`)) ||
+        fs.existsSync(path.join(openCodeConfigPlugins, `${id}.ts`)) ||
+        fs.existsSync(path.join(openCodeConfigPlugins, id)) ||
+        fs.existsSync(path.join(openCodeDotPlugins, `${id}.mjs`)) ||
+        fs.existsSync(path.join(openCodeDotPlugins, `${id}.js`)) ||
+        fs.existsSync(path.join(openCodeDotPlugins, `${id}.ts`)) ||
+        fs.existsSync(path.join(openCodeDotPlugins, id)))
+    ) {
+      detected.add(id);
+      continue;
+    }
+    // Cursor IDE / CLI (.cursor/plugins/<id> & .cursor/skills/<id>)
+    if (
+      shouldScan('cursor') &&
+      (fs.existsSync(path.join(cursorBase, 'plugins', id)) ||
+        fs.existsSync(path.join(cursorBase, 'skills', id)))
+    ) {
+      detected.add(id);
+      continue;
+    }
+    // Repo workspace stores (dynamic `.<id>.json`)
+    const storeFile = registry.storeFiles[id];
     if (cwd && storeFile && fs.existsSync(path.join(cwd, storeFile))) {
       detected.add(id);
     }
@@ -549,9 +745,11 @@ module.exports = {
   CORE_PERSONA_PRIORITIES,
   CORE_PERSONA_IDS,
   CREW_STORE_FILES,
+  SUPPORTED_ENSEMBLE_HARNESSES,
   NON_CORE_MIN_PRIORITY,
   MAX_DESCRIPTOR_BYTES,
   PERSONA_ID_RE,
+  detectHarness,
   resolveCrewConfigDir,
   hasForbiddenDescriptorContent,
   validatePersonaDescriptor,
