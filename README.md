@@ -51,7 +51,7 @@
 ---
 
 > [!NOTE]
-> **Production Status:** MeasureUp ships with zero external runtime dependencies across all 8 AI coding harnesses, complete 6-skill catalog, native subagents (`measureup`, `measureup-auditor`), deterministic `PreToolUse` security/ownership/memory/analytics guard, unified `$CREW_CONFIG_DIR` 3-Tier Memory module, vendored Dual Adaptive Light/Dark visual brand kit (`assets/` + `favicon.ico`), hermetic installer (`scripts/install-all.js`), and Crew Spark (`✦`) telemetry starter (`sparks/measureup-sparks.example.yaml`).
+> **Production Status:** MeasureUp ships with zero external runtime dependencies across all 9 AI coding harnesses, complete 6-skill catalog, native subagents (`measureup`, `measureup-auditor`), deterministic `PreToolUse` security/ownership/memory/analytics guard, unified `$CREW_CONFIG_DIR` 3-Tier Memory module, vendored Dual Adaptive Light/Dark visual brand kit (`assets/` + `favicon.ico`), hermetic installer (`scripts/install-all.js` — see [`INSTALL.md`](./INSTALL.md)), and Crew Spark (`✦`) telemetry starter (`sparks/measureup-sparks.example.yaml`).
 
 **MeasureUp** puts **Delta Dana** (`dana`, default) ↔ **Delta Dave** (`dave`) inside your AI coding agent as your Growth Squad VP of Data, Analytics & Unit Economics. While `RainMaker` sets the product cutline and `NeckBeard` hardens systems at load, **MeasureUp** ensures every metric is cleanly instrumented, every experiment clears statistical power and SRM checks, every AI/cloud unit clears its gross margin floor and `crew-bench` release gates, and every `DomainCraft` CLI analyzer proves honest token compression without silent over-compression.
 
@@ -135,14 +135,15 @@ Full specification lives in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md):
 
 ---
 
-## Multi-Harness Compatibility (8 Harnesses)
+## Multi-Harness Compatibility (9 Harnesses)
 
-MeasureUp installs with zero external dependencies across all 8 Crew-compatible AI coding harnesses (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`):
+MeasureUp installs with zero external dependencies across all 9 Crew-compatible AI coding harnesses (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`, `Cursor`). See [`INSTALL.md`](./INSTALL.md) for full installer flags (`--harness`, `--pull`, `--mirror-skills`, `--antigravity-mode`), activation/standby modes, and environment variables.
 
 ```bash
 # 1-command cross-platform hermetic auto-installer & updater
 node scripts/install-all.js
 node scripts/install-all.js --dry-run
+node scripts/install-all.js --harness claude,cursor
 ```
 
 Per-harness install commands:
@@ -153,7 +154,8 @@ Per-harness install commands:
 - **Antigravity CLI:** `agy plugin install https://github.com/openasocket/MeasureUp`
 - **Gemini CLI:** `gemini extensions install https://github.com/openasocket/MeasureUp`
 - **Pi / Oh My Pi:** `pi install .` *(or `node scripts/install-all.js`)*
-- **OpenCode / Kilo Code:** `node scripts/install-all.js` *(syncs `.opencode/plugins/measureup.mjs`)*
+- **OpenCode / Kilo Code:** `node scripts/install-all.js --harness opencode` *(syncs `.opencode/plugins/measureup.mjs`)*
+- **Cursor:** `node scripts/install-all.js --harness cursor` *(syncs `.cursor-plugin/`, `rules/measureup.mdc`, `skills/`, `agents/`, and `~/.cursor/hooks.json`)*
 
 ---
 

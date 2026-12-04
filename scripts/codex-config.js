@@ -6,18 +6,36 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const {
+  assertNoAncestorSymlinks,
+  readRegularFileBounded,
+} = require('../lib/fs-safe');
+
 const MAX_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 10000;
+const CONTROL_CHAR_RE = /[\r\n\0]/;
+const PS1_EXT_RE = /\.ps1[\s.]*$/i;
+const TRAILING_UNSAFE_RE = /[\s.\\]$/;
 
-function assertRegularConfig(file) {
-  for (let current = file; ; current = path.dirname(current)) {
-    const stat = fs.lstatSync(current);
-    if (stat.isSymbolicLink()) throw new Error('Codex config migration refuses symlinked paths.');
-    if (current === file && (!stat.isFile() || stat.size > MAX_BYTES)) {
-      throw new Error('Codex config must be a regular file smaller than 1 MiB.');
-    }
-    if (path.dirname(current) === current) break;
+function validateCodexBinaryPath(binary) {
+  if (typeof binary !== 'string' || !binary.trim()) {
+    throw new Error('Invalid Codex binary path: expected non-empty path.');
   }
+  if (CONTROL_CHAR_RE.test(binary)) {
+    throw new Error('Invalid Codex binary path: control characters rejected.');
+  }
+  if (PS1_EXT_RE.test(binary)) {
+    throw new Error('Invalid Codex binary path: PowerShell .ps1 scripts are rejected.');
+  }
+  if (TRAILING_UNSAFE_RE.test(binary)) {
+    throw new Error('Invalid Codex binary path: trailing whitespace, dot, or backslash rejected.');
+  }
+  return binary;
+}
+
+function readCodexConfigBounded(file) {
+  assertNoAncestorSymlinks(file, 'Codex config.toml');
+  return readRegularFileBounded(file, MAX_BYTES, 'Codex config.toml');
 }
 
 function migrationEdits(config) {
@@ -48,13 +66,17 @@ function migrateCodexConfig({ home, env = process.env, binary, dryRun = false } 
   if (dryRun) return { changed: false };
   const codexHome = path.resolve(env.CODEX_HOME || path.join(home || env.HOME || os.homedir(), '.codex'));
   const file = path.join(codexHome, 'config.toml');
-  try { assertRegularConfig(file); } catch (error) {
-    if (error.code === 'ENOENT') return { changed: false };
+  let rawText;
+  try {
+    rawText = readCodexConfigBounded(file);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { changed: false };
     throw error;
   }
   // This is only a cheap skip, never a TOML parser. Escaped quoted keys go to Codex too.
-  if (!/multi_agent(?![\w])|\\[uU]/.test(fs.readFileSync(file, 'utf8'))) return { changed: false };
+  if (!/multi_agent(?![\w])|\\[uU]/.test(rawText)) return { changed: false };
   if (!binary) throw new Error('Install Codex to migrate its legacy subagent config, then retry.');
+  validateCodexBinaryPath(binary);
   const result = spawnSync(process.execPath, [__filename, '--migrate'], {
     input: JSON.stringify({ binary, codexHome }), env, encoding: 'utf8',
     timeout: TIMEOUT_MS + 5000, maxBuffer: MAX_BYTES, windowsHide: true,
@@ -66,9 +88,9 @@ function migrateCodexConfig({ home, env = process.env, binary, dryRun = false } 
 }
 
 async function migrateWithAppServer({ binary, codexHome }) {
+  validateCodexBinaryPath(binary);
   const file = path.join(codexHome, 'config.toml');
-  assertRegularConfig(file);
-  const original = fs.readFileSync(file);
+  const original = readCodexConfigBounded(file);
   // npm's Windows shim cannot be executed with shell:false. Use the known Codex
   // Node entry point, never interpret a batch file or interpolate a shell command.
   const shim = /\.(cmd|bat)$/i.test(binary);
@@ -130,8 +152,7 @@ async function migrateWithAppServer({ binary, codexHome }) {
     if (!user || typeof user.version !== 'string') throw new Error('Codex user config layer unavailable.');
     const edits = migrationEdits(user.config);
     if (!edits.length) return { changed: false };
-    assertRegularConfig(file);
-    if (!original.equals(fs.readFileSync(file))) throw new Error('Codex config changed; retry migration.');
+    if (original !== readCodexConfigBounded(file)) throw new Error('Codex config changed; retry migration.');
     await request('config/batchWrite', { filePath: file, expectedVersion: user.version, edits });
     return { changed: true };
   } finally {
@@ -151,4 +172,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { migrateCodexConfig, migrationEdits };
+module.exports = { migrateCodexConfig, migrationEdits, validateCodexBinaryPath };

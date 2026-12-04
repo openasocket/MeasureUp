@@ -63,11 +63,20 @@ test('tooling CLI flags: parseCliArgs accepts all valid tri-state forms & reject
     help: false,
     dryRun: false,
     json: false,
+    pull: false,
     noPull: false,
+    mirrorSkills: false,
+    harnesses: undefined,
     sloptimizeMode: undefined,
     graphNavigationMode: undefined,
     antigravityMode: undefined,
   });
+
+  assert.equal(installer.parseCliArgs(['--pull']).pull, true);
+  assert.equal(installer.parseCliArgs(['--pull']).noPull, false);
+  assert.equal(installer.parseCliArgs(['--pull', '--no-pull']).pull, false);
+  assert.equal(installer.parseCliArgs(['--pull', '--no-pull']).noPull, true);
+  assert.equal(installer.parseCliArgs(['--mirror-skills']).mirrorSkills, true);
 
   assert.equal(installer.parseCliArgs(['--sloptimize']).sloptimizeMode, 'enabled');
   assert.equal(installer.parseCliArgs(['--no-sloptimize']).sloptimizeMode, 'disabled');
@@ -390,13 +399,18 @@ test('zero hardcoded local home paths across tooling installer, hooks, docs, ski
   const localPathRe = new RegExp('/Us' + 'ers/|/ho' + 'me/', 'i');
   const filesToCheck = [
     'AGENTS.md',
+    'lib/fs-safe.js',
     'scripts/install-all.js',
+    'scripts/antigravity-mode.js',
+    'scripts/cursor-sync.js',
+    'scripts/codex-config.js',
     'hooks/lib.js',
     'hooks/session-start.js',
     'hooks/subagent-start.js',
     'hooks/prompt.js',
     'skills/measureup/SKILL.md',
     'skills/measureup-track/SKILL.md',
+    'test/hardening.test.js',
     'test/tooling.test.js',
     'test/portable.test.js',
   ];

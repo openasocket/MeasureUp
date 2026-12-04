@@ -138,20 +138,62 @@ test('Cursor sync installs plugin/skills/agents/rules, preserves sibling hooks i
   delete env.CODEX_HOME;
   delete env.CREW_SOLO_PERSONA;
 
-  // Dry run leaves disk untouched
+  // Seed stale standalone MeasureUp skill + sibling non-MeasureUp skill to verify default pruning
+  fs.mkdirSync(path.join(cursorDir, 'skills', 'measureup'), { recursive: true });
+  fs.writeFileSync(path.join(cursorDir, 'skills', 'measureup', 'SKILL.md'), '# stale\n');
+  fs.mkdirSync(path.join(cursorDir, 'skills', 'other-skill'), { recursive: true });
+  fs.writeFileSync(path.join(cursorDir, 'skills', 'other-skill', 'SKILL.md'), '# keep\n');
+
+  // Skipped when Cursor is absent returns consistent mirroredSkills: [] shape
+  const emptyHome = makeTmpDir('cursor-empty-home-');
+  const skipped = syncCursorHarness({
+    rootDir: ROOT,
+    pluginId: 'measureup',
+    version: '0.1.1',
+    env: { ...env, HOME: emptyHome, USERPROFILE: emptyHome },
+    home: emptyHome,
+    dryRun: false,
+  });
+  assert.strictEqual(skipped.status, 'skipped');
+  assert.deepStrictEqual(skipped.mirroredSkills, []);
+  fs.rmSync(emptyHome, { recursive: true, force: true });
+
+  // Dry run leaves disk untouched and returns consistent mirroredSkills: [] shape
   const dry = syncCursorHarness({ rootDir: ROOT, pluginId: 'measureup', version: '0.1.1', env, home: tmpHome, dryRun: true });
   assert.strictEqual(dry.detected, true);
   assert.strictEqual(dry.status, 'would-sync');
+  assert.deepStrictEqual(dry.mirroredSkills, []);
   assert.strictEqual(fs.existsSync(path.join(cursorDir, 'plugins', 'measureup')), false);
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'skills', 'measureup', 'SKILL.md')), true);
 
-  // Live sync writes plugin, rule, skills, agents, and merges hooks.json without clobbering user hooks
+  // Live default sync (mirrorSkills=false): writes plugin (incl. lib/fs-safe.js), rule, agents, merges hooks.json,
+  // and prunes stale standalone ~/.cursor/skills/measureup while keeping sibling skills intact
   const live = syncCursorHarness({ rootDir: ROOT, pluginId: 'measureup', version: '0.1.1', env, home: tmpHome, dryRun: false });
   assert.strictEqual(live.detected, true);
   assert.strictEqual(live.status, 'synced');
   assert.strictEqual(fs.existsSync(path.join(cursorDir, 'plugins', 'measureup', '.cursor-plugin', 'plugin.json')), true);
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'plugins', 'measureup', 'lib', 'fs-safe.js')), true);
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'plugins', 'measureup', 'skills', 'measureup', 'SKILL.md')), true);
   assert.strictEqual(fs.existsSync(path.join(cursorDir, 'rules', 'measureup.mdc')), true);
-  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'skills', 'measureup', 'SKILL.md')), true);
   assert.strictEqual(fs.existsSync(path.join(cursorDir, 'agents', 'measureup.md')), true);
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'skills', 'measureup')), false, 'stale standalone MeasureUp skill should be pruned by default');
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'skills', 'other-skill', 'SKILL.md')), true, 'non-MeasureUp standalone skill must be preserved');
+  assert.ok(live.pruned.some((p) => p.endsWith(path.join('skills', 'measureup'))));
+
+  // Opt-in mirrorSkills: true mirrors MeasureUp skills into ~/.cursor/skills/<slug>
+  const mirrored = syncCursorHarness({
+    rootDir: ROOT,
+    pluginId: 'measureup',
+    version: '0.1.1',
+    env,
+    home: tmpHome,
+    dryRun: false,
+    mirrorSkills: true,
+  });
+  assert.strictEqual(mirrored.status, 'synced');
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'skills', 'measureup', 'SKILL.md')), true);
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'skills', 'measureup-track', 'SKILL.md')), true);
+  assert.strictEqual(fs.existsSync(path.join(cursorDir, 'skills', 'other-skill', 'SKILL.md')), true);
 
   const hooksAfter = JSON.parse(fs.readFileSync(path.join(cursorDir, 'hooks.json'), 'utf8'));
   assert.strictEqual(hooksAfter.hooks.sessionStart.length, 2);

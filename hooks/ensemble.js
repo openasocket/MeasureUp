@@ -10,6 +10,13 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {
+  isPlainObject,
+  readRegularFileBounded,
+  readJsonObjectBounded,
+} = require('../lib/fs-safe');
+
+const MAX_SETTINGS_BYTES = 1024 * 1024;
 
 const SUPPORTED_ENSEMBLE_HARNESSES = [
   'claude',
@@ -314,42 +321,11 @@ function validatePersonaDescriptor(parsed, rawText = '') {
 }
 
 function readRegularDescriptorNoFollow(filePath) {
-  let st;
   try {
-    st = fs.lstatSync(filePath);
+    const raw = readRegularFileBounded(filePath, MAX_DESCRIPTOR_BYTES, 'persona descriptor');
+    return raw.length > 0 ? raw : null;
   } catch {
     return null;
-  }
-  if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_DESCRIPTOR_BYTES) {
-    return null;
-  }
-
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-  let fd = null;
-  try {
-    fd = fs.openSync(filePath, flags);
-    const fst = fs.fstatSync(fd);
-    if (!fst.isFile() || fst.size === 0 || fst.size > MAX_DESCRIPTOR_BYTES) {
-      return null;
-    }
-    const buf = Buffer.alloc(fst.size);
-    let offset = 0;
-    while (offset < fst.size) {
-      const read = fs.readSync(fd, buf, offset, fst.size - offset, offset);
-      if (read <= 0) break;
-      offset += read;
-    }
-    return buf.subarray(0, offset).toString('utf8');
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close error
-      }
-    }
   }
 }
 
@@ -566,8 +542,8 @@ function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = pro
     const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
     if (fs.existsSync(claudeSettingsPath)) {
       try {
-        const settings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
-        if (settings && settings.enabledPlugins && typeof settings.enabledPlugins === 'object') {
+        const settings = readJsonObjectBounded(claudeSettingsPath, MAX_SETTINGS_BYTES, 'claude settings.json');
+        if (isPlainObject(settings.enabledPlugins)) {
           claudeEnabled = settings.enabledPlugins;
         }
       } catch {

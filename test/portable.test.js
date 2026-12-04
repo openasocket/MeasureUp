@@ -39,10 +39,10 @@ function listFilesRecursive(dir, base = dir) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Hooks file rules & exact 8-harness manifest hooks key parity
+// 1. Hooks file rules & exact 9-harness manifest hooks key parity
 // ---------------------------------------------------------------------------
 
-test('8-harness manifests: hooks/hooks.json absent, hooks/claude-hooks.json present & exact hooks key rules', () => {
+test('9-harness manifests: hooks/hooks.json absent, hooks/claude-hooks.json present & exact hooks key rules', () => {
   assert.equal(
     fs.existsSync(path.join(ROOT, 'hooks', 'hooks.json')),
     false,
@@ -129,6 +129,7 @@ test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored br
   const requiredFiles = [
     'AGENTS.md',
     'CREW_PROTOCOL.md',
+    'INSTALL.md',
     'SPEC.md',
     'README.md',
     'LICENSE',
@@ -144,8 +145,10 @@ test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored br
     '.crew/sparks.example.yaml',
     '.github/copilot-instructions.md',
     '.github/plugin/plugin.json',
+    '.github/workflows/ci.yml',
     '.grok-plugin/marketplace.json',
     '.opencode/plugins/measureup.mjs',
+    'lib/fs-safe.js',
     'pi-extension/package.json',
     'pi-extension/index.js',
     'agents/measureup.md',
@@ -359,6 +362,7 @@ test('Forbidden internal/legacy terms & zero local home/workspace paths across t
   ];
   const docAndSkillFiles = [
     'AGENTS.md',
+    'INSTALL.md',
     'README.md',
     'CREW_PROTOCOL.md',
     'SPEC.md',
@@ -659,6 +663,12 @@ test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic regi
   assert.equal(manifest.memoryNamespace, 'memory/agents/measureup');
   assert.equal(manifest.enclaveAware, true);
   assert.equal(manifest.installerScript, 'scripts/install-all.js');
+  assert.deepStrictEqual(manifest.installerTargets, {
+    schemaVersion: 1,
+    flag: '--harness',
+    format: 'csv',
+    harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
+  });
 
   const actualSkillDirs = fs
     .readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
@@ -716,9 +726,16 @@ test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic regi
     // Sibling descriptor left completely untouched
     assert.equal(fs.readFileSync(siblingPath, 'utf8'), siblingSeed);
 
-    // Descriptor matches crew-persona.json verbatim
+    // Drop-in descriptor matches crew-persona.json with installerTargets stripped (Rust deny_unknown_fields compatibility)
     const writtenDesc = JSON.parse(fs.readFileSync(expectedDescPath, 'utf8'));
-    assert.deepStrictEqual(writtenDesc, manifest);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(writtenDesc, 'installerTargets'),
+      false,
+      'drop-in registry descriptor must strip installerTargets for Rust #[serde(deny_unknown_fields)]'
+    );
+    const expectedDesc = { ...manifest };
+    delete expectedDesc.installerTargets;
+    assert.deepStrictEqual(writtenDesc, expectedDesc);
 
     // Presence JSONL is LF-only, < 4096 bytes, valid JSON with all required §4.5 fields
     const presenceRaw = fs.readFileSync(expectedPresencePath, 'utf8');
@@ -872,4 +889,78 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// 7. Package Allowlist Tightness & Least-Privilege GitHub Actions CI
+// ---------------------------------------------------------------------------
+
+test('package.json declares tight "files" allowlist and .github/workflows/ci.yml uses least-privilege read-only permissions', () => {
+  const pkg = readJson('package.json');
+  assert.ok(Array.isArray(pkg.files) && pkg.files.length > 0, 'package.json must declare a non-empty "files" allowlist');
+
+  for (const requiredEntry of [
+    'INSTALL.md',
+    'crew-persona.json',
+    'lib/',
+    'scripts/install-all.js',
+    'assets/*.svg',
+    'hooks/',
+    'skills/',
+    'agents/',
+  ]) {
+    assert.ok(pkg.files.includes(requiredEntry), `package.json "files" missing required entry: ${requiredEntry}`);
+  }
+
+  // Ensure forbidden/bloat paths are NOT present or broadly matched by package.json "files"
+  const forbiddenEntries = [
+    'test/',
+    'test',
+    '.maestro/',
+    '.maestro',
+    '.measureup.json',
+    '.neckbeard.json',
+    '.github/workflows/',
+    '.github/',
+    '.crew/',
+    '.crew/flashmob/',
+    'assets/',
+    'assets/*.png',
+    'assets/icons/',
+    'favicon.ico',
+    'SPEC.md',
+    'CLAUDE.md',
+    'scripts/',
+    'scripts/build-assets.js',
+    'rustygraphify-out/',
+    '.sloptimize/',
+  ];
+  for (const forbidden of forbiddenEntries) {
+    assert.equal(
+      pkg.files.includes(forbidden),
+      false,
+      `package.json "files" must omit forbidden/bloat entry: ${forbidden}`
+    );
+  }
+  assert.equal(
+    pkg.files.some((entry) => /\.png$/i.test(entry) || entry.includes('assets/icons')),
+    false,
+    'package.json "files" must not include raw PNGs or assets/icons/'
+  );
+
+  // Verify .github/workflows/ci.yml declares top-level contents: read and zero write permissions
+  const ciYaml = readText('.github/workflows/ci.yml').replace(/\r\n/g, '\n');
+  assert.match(
+    ciYaml,
+    /^permissions:\n\s+contents:\s*read\b/m,
+    '.github/workflows/ci.yml must declare top-level permissions: contents: read'
+  );
+  assert.equal(
+    /:\s*write\b|\bwrite-all\b/i.test(ciYaml),
+    false,
+    '.github/workflows/ci.yml must not request any write permissions'
+  );
+  assert.ok(ciYaml.includes('persist-credentials: false'), '.github/workflows/ci.yml must set persist-credentials: false');
+  assert.ok(ciYaml.includes('npm test'), '.github/workflows/ci.yml must run npm test');
+  assert.ok(ciYaml.includes('npm pack --dry-run --json'), '.github/workflows/ci.yml must verify npm pack --dry-run --json');
 });

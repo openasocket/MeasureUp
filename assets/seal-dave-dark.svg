@@ -5,7 +5,7 @@
   <circle cx="256" cy="256" r="218" fill="none" stroke="#38BDF8" stroke-width="3" stroke-dasharray="10 8"/>
   <circle cx="256" cy="256" r="198" fill="none" stroke="#334155" stroke-width="2"/>
   <rect x="108" y="66" width="296" height="38" rx="19" fill="#818CF8"/>
-  <text x="256" y="91" text-anchor="middle" fill="#0B1120" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.4">MEASUREUP · DAVE</text>
+  <text x="256" y="91" text-anchor="middle" fill="#0B1120" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New', monospace" font-size="18" font-weight="700" letter-spacing="1.4">MEASUREUP · DAVE</text>
   <path d="M256.0 178.8 L323.1 299.7 L188.9 299.7 Z M251.9 209.4 L294.1 286.4 L208.8 286.4 Z" fill="#818CF8" fill-rule="evenodd"/>
   <path d="M318.0 174.3 C321.5 191.8 326.2 196.5 342.5 200.0 C326.2 203.5 321.5 208.2 318.0 225.7 C314.5 208.2 309.8 203.5 293.5 200.0 C309.8 196.5 314.5 191.8 318.0 174.3 Z" fill="#38BDF8"/>
   <line x1="186" y1="334" x2="326" y2="334" stroke="#F1F5F9" stroke-width="6" stroke-linecap="round"/>
@@ -15,5 +15,5 @@
   <path d="M58.0 244.1 C59.6 252.2 61.8 254.4 69.4 256.0 C61.8 257.6 59.6 259.8 58.0 267.9 C56.4 259.8 54.2 257.6 46.6 256.0 C54.2 254.4 56.4 252.2 58.0 244.1 Z" fill="#38BDF8"/>
   <path d="M454.0 244.1 C455.6 252.2 457.8 254.4 465.4 256.0 C457.8 257.6 455.6 259.8 454.0 267.9 C452.4 259.8 450.2 257.6 442.6 256.0 C450.2 254.4 452.4 252.2 454.0 244.1 Z" fill="#38BDF8"/>
   <rect x="96" y="396" width="320" height="40" rx="20" fill="#111C33" stroke="#38BDF8" stroke-width="3"/>
-  <text x="256" y="422" text-anchor="middle" fill="#F1F5F9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.2">3-GATE VERIFIED ✦</text>
+  <text x="256" y="422" text-anchor="middle" fill="#F1F5F9" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New', monospace" font-size="18" font-weight="700" letter-spacing="1.2">3-GATE VERIFIED ✦</text>
 </svg>

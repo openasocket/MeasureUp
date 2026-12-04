@@ -740,6 +740,9 @@ function encodeIco(frames) {
 }
 
 function encodeIcns(pngBySize) {
+  if (!pngBySize || typeof pngBySize.get !== 'function') {
+    throw new Error('encodeIcns requires a Map of icon size -> PNG Buffer');
+  }
   const chunkSpec = [
     ['icp4', 16],
     ['icp5', 32],
@@ -756,6 +759,9 @@ function encodeIcns(pngBySize) {
 
   const chunks = chunkSpec.map(([osType, sz]) => {
     const png = pngBySize.get(sz);
+    if (!Buffer.isBuffer(png) || png.length === 0) {
+      throw new Error(`encodeIcns missing required PNG buffer for size ${sz} (${osType})`);
+    }
     const hdr = Buffer.alloc(8);
     hdr.write(osType, 0, 4, 'ascii');
     hdr.writeUInt32BE(8 + png.length, 4);
@@ -996,30 +1002,252 @@ function renderSealPng(persona, scheme) {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Clean Vector SVG Generators (Starts directly with `<svg`, 0 scripts, 0 external fetches)
+// 6. XML Escaping, Strict SVG XML Validator & Clean Vector SVG Generators
+//    (Starts directly with `<svg`, 0 scripts, 0 external fetches)
 // ---------------------------------------------------------------------------
+
+const FONT_FAMILIES = {
+  mono: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New', monospace",
+  serif: "Didot, 'Bodoni MT', Georgia, 'Liberation Serif', 'DejaVu Serif', serif",
+  sans: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Liberation Sans', 'DejaVu Sans', Helvetica, Arial, sans-serif",
+};
+
+const VALID_XML_ENTITY_RE = /^&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/;
+const XML_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
+const ILLEGAL_XML_CHAR_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
+
+function escapeXml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function validateXmlEntities(text, context, label) {
+  let idx = text.indexOf('&');
+  while (idx !== -1) {
+    const match = VALID_XML_ENTITY_RE.exec(text.slice(idx));
+    if (!match) {
+      throw new Error(`Invalid XML in ${label}: unescaped '&' in ${context}`);
+    }
+    if (match[0].startsWith('&#')) {
+      const codePoint = match[0].startsWith('&#x')
+        ? parseInt(match[0].slice(3, -1), 16)
+        : parseInt(match[0].slice(2, -1), 10);
+      if (
+        !Number.isFinite(codePoint) ||
+        codePoint === 0 ||
+        codePoint > 0x10ffff ||
+        (codePoint >= 0xd800 && codePoint <= 0xdfff) ||
+        (codePoint < 0x20 && codePoint !== 0x09 && codePoint !== 0x0a && codePoint !== 0x0d)
+      ) {
+        throw new Error(`Invalid XML in ${label}: illegal character reference ${match[0]} in ${context}`);
+      }
+    }
+    idx = text.indexOf('&', idx + match[0].length);
+  }
+}
+
+function assertValidSvgXml(svg, label = 'svg') {
+  if (typeof svg !== 'string' || svg.trim().length === 0) {
+    throw new Error(`Invalid XML in ${label}: SVG content must be a non-empty string`);
+  }
+  if (ILLEGAL_XML_CHAR_RE.test(svg)) {
+    throw new Error(`Invalid XML in ${label}: illegal XML control character`);
+  }
+
+  const trimmed = svg.trim();
+  if (!trimmed.startsWith('<svg') || !trimmed.endsWith('</svg>')) {
+    throw new Error(`Invalid XML in ${label}: SVG must start with <svg and end with </svg>`);
+  }
+
+  const stack = [];
+  let rootCount = 0;
+  let i = 0;
+  const len = trimmed.length;
+
+  while (i < len) {
+    if (trimmed[i] === '<') {
+      if (trimmed.startsWith('<!--', i)) {
+        const end = trimmed.indexOf('-->', i + 4);
+        if (end === -1) {
+          throw new Error(`Invalid XML in ${label}: unclosed XML comment`);
+        }
+        const body = trimmed.slice(i + 4, end);
+        if (body.includes('--')) {
+          throw new Error(`Invalid XML in ${label}: '--' is forbidden inside XML comment`);
+        }
+        if (body.endsWith('-')) {
+          throw new Error(`Invalid XML in ${label}: comment cannot end with '--->'`);
+        }
+        i = end + 3;
+        continue;
+      }
+
+      if (trimmed.startsWith('<!', i) || trimmed.startsWith('<?', i)) {
+        throw new Error(`Invalid XML in ${label}: unsupported XML declaration/markup at offset ${i}`);
+      }
+
+      if (trimmed[i + 1] === '/') {
+        const closeEnd = trimmed.indexOf('>', i + 2);
+        if (closeEnd === -1) {
+          throw new Error(`Invalid XML in ${label}: unclosed closing tag at offset ${i}`);
+        }
+        const rawName = trimmed.slice(i + 2, closeEnd).replace(/\s+$/, '');
+        if (!XML_NAME_RE.test(rawName)) {
+          throw new Error(`Invalid XML in ${label}: invalid closing tag name "${rawName}"`);
+        }
+        if (stack.length === 0) {
+          throw new Error(`Invalid XML in ${label}: unexpected closing tag </${rawName}>`);
+        }
+        const expected = stack.pop();
+        if (expected !== rawName) {
+          throw new Error(`Invalid XML in ${label}: mismatched closing tag </${rawName}>, expected </${expected}>`);
+        }
+        i = closeEnd + 1;
+        continue;
+      }
+
+      let j = i + 1;
+      while (j < len && !/[\s/>]/.test(trimmed[j])) j++;
+      const tagName = trimmed.slice(i + 1, j);
+      if (!XML_NAME_RE.test(tagName)) {
+        throw new Error(`Invalid XML in ${label}: invalid tag name "${tagName}" at offset ${i}`);
+      }
+      if (stack.length === 0) {
+        rootCount++;
+        if (rootCount > 1) {
+          throw new Error(`Invalid XML in ${label}: multiple root elements`);
+        }
+        if (tagName !== 'svg') {
+          throw new Error(`Invalid XML in ${label}: root element must be <svg>, got <${tagName}>`);
+        }
+      }
+
+      const seenAttrs = new Set();
+      let selfClosing = false;
+      let tagClosed = false;
+      while (j < len) {
+        const wsStart = j;
+        while (j < len && /\s/.test(trimmed[j])) j++;
+        if (j >= len) {
+          throw new Error(`Invalid XML in ${label}: unclosed start tag <${tagName}>`);
+        }
+        if (trimmed[j] === '>') {
+          tagClosed = true;
+          j++;
+          break;
+        }
+        if (trimmed[j] === '/' && trimmed[j + 1] === '>') {
+          selfClosing = true;
+          tagClosed = true;
+          j += 2;
+          break;
+        }
+        if (j === wsStart) {
+          throw new Error(`Invalid XML in ${label}: missing whitespace before attribute in <${tagName}>`);
+        }
+
+        const attrNameStart = j;
+        while (j < len && !/[\s=/>]/.test(trimmed[j])) j++;
+        const attrName = trimmed.slice(attrNameStart, j);
+        if (!XML_NAME_RE.test(attrName)) {
+          throw new Error(`Invalid XML in ${label}: invalid attribute name "${attrName}" on <${tagName}>`);
+        }
+        if (seenAttrs.has(attrName)) {
+          throw new Error(`Invalid XML in ${label}: duplicate attribute "${attrName}" on <${tagName}>`);
+        }
+        seenAttrs.add(attrName);
+
+        while (j < len && /\s/.test(trimmed[j])) j++;
+        if (trimmed[j] !== '=') {
+          throw new Error(`Invalid XML in ${label}: expected '=' after attribute "${attrName}" on <${tagName}>`);
+        }
+        j++;
+        while (j < len && /\s/.test(trimmed[j])) j++;
+        const quote = trimmed[j];
+        if (quote !== '"' && quote !== "'") {
+          throw new Error(`Invalid XML in ${label}: unquoted attribute value for "${attrName}" on <${tagName}>`);
+        }
+        j++;
+        const valStart = j;
+        while (j < len && trimmed[j] !== quote) {
+          if (trimmed[j] === '<') {
+            throw new Error(`Invalid XML in ${label}: unescaped '<' in attribute "${attrName}" on <${tagName}>`);
+          }
+          j++;
+        }
+        if (j >= len) {
+          throw new Error(`Invalid XML in ${label}: unclosed attribute "${attrName}" on <${tagName}>`);
+        }
+        const attrVal = trimmed.slice(valStart, j);
+        validateXmlEntities(attrVal, `attribute "${attrName}" on <${tagName}>`, label);
+        j++;
+      }
+
+      if (!tagClosed) {
+        throw new Error(`Invalid XML in ${label}: unclosed start tag <${tagName}>`);
+      }
+
+      if (!selfClosing) {
+        stack.push(tagName);
+      }
+      i = j;
+      continue;
+    }
+
+    const nextLt = trimmed.indexOf('<', i);
+    const textEnd = nextLt === -1 ? len : nextLt;
+    const text = trimmed.slice(i, textEnd);
+    if (stack.length === 0 && text.trim().length > 0) {
+      throw new Error(`Invalid XML in ${label}: unexpected text outside root <svg>`);
+    }
+    if (text.includes(']]>')) {
+      throw new Error(`Invalid XML in ${label}: forbidden ']]>' sequence in text content`);
+    }
+    validateXmlEntities(text, 'text content', label);
+    i = textEnd;
+  }
+
+  if (rootCount !== 1) {
+    throw new Error(`Invalid XML in ${label}: expected exactly 1 <svg> root element`);
+  }
+  if (stack.length > 0) {
+    throw new Error(`Invalid XML in ${label}: unclosed tag(s): ${stack.join(', ')}`);
+  }
+
+  return svg;
+}
 
 function buildEmblemSvg(persona, scheme) {
   const pal = PALETTES[persona][scheme];
   const delta = buildDeltaGeometry(256, 246, 430);
   const deltaPath = `${polygonToSvgPath(delta.outer)} ${polygonToSvgPath(delta.inner)}`;
   const starPath = polarisSvgPath(364, 154, 100);
-  const label = persona === 'dana' ? 'Delta Dana (MeasureUp)' : 'Delta Dave (MeasureUp)';
+  const personaName = persona === 'dana' ? 'Delta Dana' : 'Delta Dave';
+  const ariaLabel = `${personaName} (MeasureUp) — ${pal.name}`;
+  const titleText = `MeasureUp — ${personaName} (${pal.name})`;
+  const bgId = `bg-${persona}-${scheme}`;
+  const glowId = `glow-${persona}-${scheme}`;
+  const glowOpacity = scheme === 'dark' ? '0.36' : '0.20';
+  const gridOpacity = scheme === 'dark' ? '0.45' : '0.60';
 
   const motifSvg =
     persona === 'dana'
-      ? `  <!-- Confidence-Interval Caliper [---*---] -->
-  <line x1="138" y1="382" x2="374" y2="382" stroke="${pal.ink}" stroke-opacity="0.88" stroke-width="6" stroke-linecap="round"/>
-  <line x1="138" y1="364" x2="138" y2="400" stroke="${pal.primary}" stroke-width="6" stroke-linecap="round"/>
-  <line x1="374" y1="364" x2="374" y2="400" stroke="${pal.secondary}" stroke-width="6" stroke-linecap="round"/>
-  <line x1="158" y1="382" x2="358" y2="382" stroke="${pal.secondary}" stroke-width="10" stroke-linecap="round"/>
-  <circle cx="274" cy="382" r="14" fill="${pal.primary}"/>
-  <circle cx="274" cy="382" r="6" fill="${pal.card}"/>`
+      ? `  <!-- Confidence-Interval Caliper -->
+  <line x1="138" y1="382" x2="374" y2="382" stroke="${escapeXml(pal.ink)}" stroke-opacity="0.88" stroke-width="6" stroke-linecap="round"/>
+  <line x1="138" y1="364" x2="138" y2="400" stroke="${escapeXml(pal.primary)}" stroke-width="6" stroke-linecap="round"/>
+  <line x1="374" y1="364" x2="374" y2="400" stroke="${escapeXml(pal.secondary)}" stroke-width="6" stroke-linecap="round"/>
+  <line x1="158" y1="382" x2="358" y2="382" stroke="${escapeXml(pal.secondary)}" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="274" cy="382" r="14" fill="${escapeXml(pal.primary)}"/>
+  <circle cx="274" cy="382" r="6" fill="${escapeXml(pal.card)}"/>`
       : `  <!-- Dual-Arm SRM 50/50 Balance Bar -->
-  <line x1="134" y1="378" x2="378" y2="378" stroke="${pal.ink}" stroke-opacity="0.9" stroke-width="7" stroke-linecap="round"/>
-  <rect x="128" y="356" width="62" height="15" rx="5" fill="${pal.primary}"/>
-  <rect x="322" y="356" width="62" height="15" rx="5" fill="${pal.secondary}"/>
-  <polygon points="256,382 275,408 237,408" fill="${pal.primary}"/>`;
+  <line x1="134" y1="378" x2="378" y2="378" stroke="${escapeXml(pal.ink)}" stroke-opacity="0.9" stroke-width="7" stroke-linecap="round"/>
+  <rect x="128" y="356" width="62" height="15" rx="5" fill="${escapeXml(pal.primary)}"/>
+  <rect x="322" y="356" width="62" height="15" rx="5" fill="${escapeXml(pal.secondary)}"/>
+  <polygon points="256,382 275,408 237,408" fill="${escapeXml(pal.primary)}"/>`;
 
   const gridLines = [];
   for (let i = 64; i < 512; i += 64) {
@@ -1027,29 +1255,30 @@ function buildEmblemSvg(persona, scheme) {
     gridLines.push(`    <line x1="24" y1="${i}" x2="488" y2="${i}"/>`);
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="${label} — ${pal.name}">
-  <title>MeasureUp — ${label} (${pal.name})</title>
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="${escapeXml(ariaLabel)}">
+  <title>${escapeXml(titleText)}</title>
   <defs>
-    <linearGradient id="bg-${persona}-${scheme}" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${pal.bg0}"/>
-      <stop offset="100%" stop-color="${pal.bg1}"/>
+    <linearGradient id="${escapeXml(bgId)}" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${escapeXml(pal.bg0)}"/>
+      <stop offset="100%" stop-color="${escapeXml(pal.bg1)}"/>
     </linearGradient>
-    <radialGradient id="glow-${persona}-${scheme}" cx="364" cy="154" r="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="${pal.starGlow}" stop-opacity="${scheme === 'dark' ? '0.36' : '0.20'}"/>
-      <stop offset="100%" stop-color="${pal.starGlow}" stop-opacity="0"/>
+    <radialGradient id="${escapeXml(glowId)}" cx="364" cy="154" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="${escapeXml(pal.starGlow)}" stop-opacity="${escapeXml(glowOpacity)}"/>
+      <stop offset="100%" stop-color="${escapeXml(pal.starGlow)}" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect x="6" y="6" width="500" height="500" rx="92" fill="url(#bg-${persona}-${scheme})" stroke="${pal.border}" stroke-width="6"/>
-  <g stroke="${pal.grid}" stroke-opacity="${scheme === 'dark' ? '0.45' : '0.60'}" stroke-width="1">
+  <rect x="6" y="6" width="500" height="500" rx="92" fill="url(#${escapeXml(bgId)})" stroke="${escapeXml(pal.border)}" stroke-width="6"/>
+  <g stroke="${escapeXml(pal.grid)}" stroke-opacity="${escapeXml(gridOpacity)}" stroke-width="1">
 ${gridLines.join('\n')}
   </g>
-  <circle cx="364" cy="154" r="96" fill="url(#glow-${persona}-${scheme})"/>
-  <path d="${deltaPath}" fill="${pal.primary}" fill-rule="evenodd"/>
-  <line x1="208" y1="286" x2="292" y2="286" stroke="${pal.secondary}" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="364" cy="154" r="96" fill="url(#${escapeXml(glowId)})"/>
+  <path d="${escapeXml(deltaPath)}" fill="${escapeXml(pal.primary)}" fill-rule="evenodd"/>
+  <line x1="208" y1="286" x2="292" y2="286" stroke="${escapeXml(pal.secondary)}" stroke-width="4" stroke-linecap="round"/>
 ${motifSvg}
-  <path d="${starPath}" fill="${pal.star}"/>
+  <path d="${escapeXml(starPath)}" fill="${escapeXml(pal.star)}"/>
 </svg>
 `;
+  return assertValidSvgXml(svg, `emblem(${persona},${scheme})`);
 }
 
 function buildHeroSvg(scheme) {
@@ -1059,64 +1288,69 @@ function buildHeroSvg(scheme) {
   const daveDelta = buildDeltaGeometry(1029, 180, 174);
   const danaDeltaD = `${polygonToSvgPath(danaDelta.outer)} ${polygonToSvgPath(danaDelta.inner)}`;
   const daveDeltaD = `${polygonToSvgPath(daveDelta.outer)} ${polygonToSvgPath(daveDelta.inner)}`;
+  const heroBgId = `hero-bg-${scheme}`;
+  const gridOpacity = scheme === 'dark' ? '0.42' : '0.52';
+  const ariaLabel = `MeasureUp — Delta Dana and Delta Dave Hero (${palDana.name})`;
+  const titleText = `MeasureUp — Delta Dana / Delta Dave (${palDana.name})`;
 
   const grid = [];
   for (let x = 40; x < 1200; x += 40) grid.push(`    <line x1="${x}" y1="16" x2="${x}" y2="404"/>`);
   for (let y = 40; y < 420; y += 40) grid.push(`    <line x1="16" y1="${y}" x2="1184" y2="${y}"/>`);
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="MeasureUp — Delta Dana and Delta Dave Hero (${palDana.name})">
-  <title>MeasureUp — Delta Dana / Delta Dave (${palDana.name})</title>
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="${escapeXml(ariaLabel)}">
+  <title>${escapeXml(titleText)}</title>
   <defs>
-    <linearGradient id="hero-bg-${scheme}" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${palDana.bg0}"/>
-      <stop offset="100%" stop-color="${palDana.bg1}"/>
+    <linearGradient id="${escapeXml(heroBgId)}" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${escapeXml(palDana.bg0)}"/>
+      <stop offset="100%" stop-color="${escapeXml(palDana.bg1)}"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="1196" height="416" rx="28" fill="url(#hero-bg-${scheme})" stroke="${palDana.border}" stroke-width="3"/>
-  <g stroke="${palDana.grid}" stroke-opacity="${scheme === 'dark' ? '0.42' : '0.52'}" stroke-width="1">
+  <rect x="2" y="2" width="1196" height="416" rx="28" fill="url(#${escapeXml(heroBgId)})" stroke="${escapeXml(palDana.border)}" stroke-width="3"/>
+  <g stroke="${escapeXml(palDana.grid)}" stroke-opacity="${escapeXml(gridOpacity)}" stroke-width="1">
 ${grid.join('\n')}
   </g>
-  <rect x="36" y="24" width="560" height="6" rx="3" fill="${palDana.primary}"/>
-  <rect x="604" y="24" width="560" height="6" rx="3" fill="${palDave.primary}"/>
+  <rect x="36" y="24" width="560" height="6" rx="3" fill="${escapeXml(palDana.primary)}"/>
+  <rect x="604" y="24" width="560" height="6" rx="3" fill="${escapeXml(palDave.primary)}"/>
   <!-- Delta Dana Emblem Panel -->
-  <rect x="46" y="60" width="250" height="300" rx="22" fill="${palDana.card}" fill-opacity="0.95" stroke="${palDana.border}" stroke-width="2"/>
-  <path d="${danaDeltaD}" fill="${palDana.primary}" fill-rule="evenodd"/>
-  <path d="${polarisSvgPath(221, 138, 46)}" fill="${palDana.star}"/>
-  <line x1="116" y1="244" x2="226" y2="244" stroke="${palDana.secondary}" stroke-width="5" stroke-linecap="round"/>
-  <line x1="116" y1="234" x2="116" y2="254" stroke="${palDana.primary}" stroke-width="4" stroke-linecap="round"/>
-  <line x1="226" y1="234" x2="226" y2="254" stroke="${palDana.secondary}" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="179" cy="244" r="7" fill="${palDana.primary}"/>
-  <text x="171" y="302" text-anchor="middle" fill="${palDana.ink}" font-family="Didot, Georgia, serif" font-size="22" font-weight="700">Delta Dana</text>
-  <text x="171" y="328" text-anchor="middle" fill="${palDana.inkMuted}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="1">DEFAULT · CI CALIPER</text>
+  <rect x="46" y="60" width="250" height="300" rx="22" fill="${escapeXml(palDana.card)}" fill-opacity="0.95" stroke="${escapeXml(palDana.border)}" stroke-width="2"/>
+  <path d="${escapeXml(danaDeltaD)}" fill="${escapeXml(palDana.primary)}" fill-rule="evenodd"/>
+  <path d="${escapeXml(polarisSvgPath(221, 138, 46))}" fill="${escapeXml(palDana.star)}"/>
+  <line x1="116" y1="244" x2="226" y2="244" stroke="${escapeXml(palDana.secondary)}" stroke-width="5" stroke-linecap="round"/>
+  <line x1="116" y1="234" x2="116" y2="254" stroke="${escapeXml(palDana.primary)}" stroke-width="4" stroke-linecap="round"/>
+  <line x1="226" y1="234" x2="226" y2="254" stroke="${escapeXml(palDana.secondary)}" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="179" cy="244" r="7" fill="${escapeXml(palDana.primary)}"/>
+  <text x="171" y="302" text-anchor="middle" fill="${escapeXml(palDana.ink)}" font-family="${FONT_FAMILIES.serif}" font-size="22" font-weight="700">${escapeXml('Delta Dana')}</text>
+  <text x="171" y="328" text-anchor="middle" fill="${escapeXml(palDana.inkMuted)}" font-family="${FONT_FAMILIES.mono}" font-size="12" letter-spacing="1">${escapeXml('DEFAULT · CI CALIPER')}</text>
   <!-- Delta Dave Emblem Panel -->
-  <rect x="904" y="60" width="250" height="300" rx="22" fill="${palDave.card}" fill-opacity="0.95" stroke="${palDave.border}" stroke-width="2"/>
-  <path d="${daveDeltaD}" fill="${palDave.primary}" fill-rule="evenodd"/>
-  <path d="${polarisSvgPath(1079, 138, 46)}" fill="${palDave.star}"/>
-  <line x1="974" y1="244" x2="1084" y2="244" stroke="${palDave.ink}" stroke-width="5" stroke-linecap="round"/>
-  <rect x="970" y="232" width="28" height="8" rx="3" fill="${palDave.primary}"/>
-  <rect x="1060" y="232" width="28" height="8" rx="3" fill="${palDave.secondary}"/>
-  <polygon points="1029,246 1039,260 1019,260" fill="${palDave.primary}"/>
-  <text x="1029" y="302" text-anchor="middle" fill="${palDave.ink}" font-family="Didot, Georgia, serif" font-size="22" font-weight="700">Delta Dave</text>
-  <text x="1029" y="328" text-anchor="middle" fill="${palDave.inkMuted}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="1">COMPANION · SRM BAR</text>
+  <rect x="904" y="60" width="250" height="300" rx="22" fill="${escapeXml(palDave.card)}" fill-opacity="0.95" stroke="${escapeXml(palDave.border)}" stroke-width="2"/>
+  <path d="${escapeXml(daveDeltaD)}" fill="${escapeXml(palDave.primary)}" fill-rule="evenodd"/>
+  <path d="${escapeXml(polarisSvgPath(1079, 138, 46))}" fill="${escapeXml(palDave.star)}"/>
+  <line x1="974" y1="244" x2="1084" y2="244" stroke="${escapeXml(palDave.ink)}" stroke-width="5" stroke-linecap="round"/>
+  <rect x="970" y="232" width="28" height="8" rx="3" fill="${escapeXml(palDave.primary)}"/>
+  <rect x="1060" y="232" width="28" height="8" rx="3" fill="${escapeXml(palDave.secondary)}"/>
+  <polygon points="1029,246 1039,260 1019,260" fill="${escapeXml(palDave.primary)}"/>
+  <text x="1029" y="302" text-anchor="middle" fill="${escapeXml(palDave.ink)}" font-family="${FONT_FAMILIES.serif}" font-size="22" font-weight="700">${escapeXml('Delta Dave')}</text>
+  <text x="1029" y="328" text-anchor="middle" fill="${escapeXml(palDave.inkMuted)}" font-family="${FONT_FAMILIES.mono}" font-size="12" letter-spacing="1">${escapeXml('COMPANION · SRM BAR')}</text>
   <!-- Center Editorial Lockup -->
-  <text x="600" y="88" text-anchor="middle" fill="${palDana.secondary}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2.4">CREW UNIVERSE · GROWTH SQUAD</text>
-  <text x="586" y="164" text-anchor="middle" fill="${palDana.ink}" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="68" font-weight="700" letter-spacing="1">MeasureUp</text>
-  <path d="${polarisSvgPath(788, 128, 36)}" fill="${palDana.star}"/>
-  <text x="600" y="204" text-anchor="middle" fill="${palDana.inkMuted}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600">Data, Analytics &amp; Unit Economics — Proving Verified Value</text>
-  <line x1="340" y1="228" x2="860" y2="228" stroke="${palDana.border}" stroke-width="1.5"/>
+  <text x="600" y="88" text-anchor="middle" fill="${escapeXml(palDana.secondary)}" font-family="${FONT_FAMILIES.mono}" font-size="13" font-weight="700" letter-spacing="2.4">${escapeXml('CREW UNIVERSE · GROWTH SQUAD')}</text>
+  <text x="586" y="164" text-anchor="middle" fill="${escapeXml(palDana.ink)}" font-family="${FONT_FAMILIES.serif}" font-size="68" font-weight="700" letter-spacing="1">${escapeXml('MeasureUp')}</text>
+  <path d="${escapeXml(polarisSvgPath(788, 128, 36))}" fill="${escapeXml(palDana.star)}"/>
+  <text x="600" y="204" text-anchor="middle" fill="${escapeXml(palDana.inkMuted)}" font-family="${FONT_FAMILIES.sans}" font-size="17" font-weight="600">${escapeXml('Data, Analytics & Unit Economics — Proving Verified Value')}</text>
+  <line x1="340" y1="228" x2="860" y2="228" stroke="${escapeXml(palDana.border)}" stroke-width="1.5"/>
   <!-- 3 Non-Negotiable Gates -->
-  <rect x="360" y="246" width="480" height="30" rx="15" fill="${palDana.card}" stroke="${palDana.primary}" stroke-width="1.8"/>
-  <circle cx="382" cy="261" r="5" fill="${palDana.primary}"/>
-  <text x="606" y="266" text-anchor="middle" fill="${palDana.ink}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">INSTRUMENTED-CLEAN · ZERO PII / CUI / PHI / PAN</text>
-  <rect x="360" y="286" width="480" height="30" rx="15" fill="${palDana.card}" stroke="${palDana.secondary}" stroke-width="1.8"/>
-  <circle cx="382" cy="301" r="5" fill="${palDana.secondary}"/>
-  <text x="606" y="306" text-anchor="middle" fill="${palDana.ink}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">STATISTICALLY-HONEST · SRM P&gt;=0.01 · 95% CI · IQR</text>
-  <rect x="360" y="326" width="480" height="30" rx="15" fill="${palDana.card}" stroke="${palDave.primary}" stroke-width="1.8"/>
-  <circle cx="382" cy="341" r="5" fill="${palDave.primary}"/>
-  <text x="606" y="346" text-anchor="middle" fill="${palDana.ink}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">MARGIN-POSITIVE · VV/$ · CREW-BENCH · INV-DC-03</text>
-  <text x="600" y="388" text-anchor="middle" fill="${palDana.inkMuted}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" letter-spacing="1.2">DUAL ADAPTIVE · LEDGER LIGHT / TERMINAL SLATE DARK · DIDOT C✦ HARMONY</text>
+  <rect x="360" y="246" width="480" height="30" rx="15" fill="${escapeXml(palDana.card)}" stroke="${escapeXml(palDana.primary)}" stroke-width="1.8"/>
+  <circle cx="382" cy="261" r="5" fill="${escapeXml(palDana.primary)}"/>
+  <text x="606" y="266" text-anchor="middle" fill="${escapeXml(palDana.ink)}" font-family="${FONT_FAMILIES.mono}" font-size="13.5" font-weight="700">${escapeXml('INSTRUMENTED-CLEAN · ZERO PII / CUI / PHI / PAN')}</text>
+  <rect x="360" y="286" width="480" height="30" rx="15" fill="${escapeXml(palDana.card)}" stroke="${escapeXml(palDana.secondary)}" stroke-width="1.8"/>
+  <circle cx="382" cy="301" r="5" fill="${escapeXml(palDana.secondary)}"/>
+  <text x="606" y="306" text-anchor="middle" fill="${escapeXml(palDana.ink)}" font-family="${FONT_FAMILIES.mono}" font-size="13.5" font-weight="700">${escapeXml('STATISTICALLY-HONEST · SRM P>=0.01 · 95% CI · IQR')}</text>
+  <rect x="360" y="326" width="480" height="30" rx="15" fill="${escapeXml(palDana.card)}" stroke="${escapeXml(palDave.primary)}" stroke-width="1.8"/>
+  <circle cx="382" cy="341" r="5" fill="${escapeXml(palDave.primary)}"/>
+  <text x="606" y="346" text-anchor="middle" fill="${escapeXml(palDana.ink)}" font-family="${FONT_FAMILIES.mono}" font-size="13.5" font-weight="700">${escapeXml('MARGIN-POSITIVE · VV/$ · CREW-BENCH · INV-DC-03')}</text>
+  <text x="600" y="388" text-anchor="middle" fill="${escapeXml(palDana.inkMuted)}" font-family="${FONT_FAMILIES.mono}" font-size="12" letter-spacing="1.2">${escapeXml('DUAL ADAPTIVE · LEDGER LIGHT / TERMINAL SLATE DARK · DIDOT C✦ HARMONY')}</text>
 </svg>
 `;
+  return assertValidSvgXml(svg, `hero(${scheme})`);
 }
 
 function buildBadgeSvg(persona, scheme) {
@@ -1124,18 +1358,21 @@ function buildBadgeSvg(persona, scheme) {
   const delta = buildDeltaGeometry(34, 29, 44);
   const deltaD = `${polygonToSvgPath(delta.outer)} ${polygonToSvgPath(delta.inner)}`;
   const label = persona === 'dana' ? 'MeasureUp · Dana' : 'MeasureUp · Dave';
+  const ariaLabel = `${label}: Instrumented-Clean, Statistically-Honest, Margin-Positive`;
+  const titleText = `${label} — Instrumented-Clean · Statistically-Honest · Margin-Positive (${pal.name})`;
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 56" width="912" height="56" role="img" aria-label="${label}: Instrumented-Clean, Statistically-Honest, Margin-Positive">
-  <title>${label} — Instrumented-Clean · Statistically-Honest · Margin-Positive (${pal.name})</title>
-  <rect x="1" y="1" width="910" height="54" rx="12" fill="${pal.badgeBg}" stroke="${pal.border}" stroke-width="2"/>
-  <rect x="2" y="2" width="274" height="52" rx="10" fill="${pal.badgeLeftBg}"/>
-  <path d="${deltaD}" fill="${pal.badgeLeftInk}" fill-rule="evenodd"/>
-  <path d="${polarisSvgPath(54, 17, 18)}" fill="${pal.secondary}"/>
-  <text x="72" y="35" fill="${pal.badgeLeftInk}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="0.8">${label.toUpperCase()}</text>
-  <text x="586" y="34" text-anchor="middle" fill="${pal.ink}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="700" letter-spacing="0.5">INSTRUMENTED-CLEAN · STATISTICALLY-HONEST · MARGIN-POSITIVE</text>
-  <circle cx="892" cy="28" r="5" fill="${pal.primary}"/>
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 912 56" width="912" height="56" role="img" aria-label="${escapeXml(ariaLabel)}">
+  <title>${escapeXml(titleText)}</title>
+  <rect x="1" y="1" width="910" height="54" rx="12" fill="${escapeXml(pal.badgeBg)}" stroke="${escapeXml(pal.border)}" stroke-width="2"/>
+  <rect x="2" y="2" width="274" height="52" rx="10" fill="${escapeXml(pal.badgeLeftBg)}"/>
+  <path d="${escapeXml(deltaD)}" fill="${escapeXml(pal.badgeLeftInk)}" fill-rule="evenodd"/>
+  <path d="${escapeXml(polarisSvgPath(54, 17, 18))}" fill="${escapeXml(pal.secondary)}"/>
+  <text x="72" y="35" fill="${escapeXml(pal.badgeLeftInk)}" font-family="${FONT_FAMILIES.mono}" font-size="18" font-weight="700" letter-spacing="0.8">${escapeXml(label.toUpperCase())}</text>
+  <text x="586" y="34" text-anchor="middle" fill="${escapeXml(pal.ink)}" font-family="${FONT_FAMILIES.mono}" font-size="15.5" font-weight="700" letter-spacing="0.5">${escapeXml('INSTRUMENTED-CLEAN · STATISTICALLY-HONEST · MARGIN-POSITIVE')}</text>
+  <circle cx="892" cy="28" r="5" fill="${escapeXml(pal.primary)}"/>
 </svg>
 `;
+  return assertValidSvgXml(svg, `badge(${persona},${scheme})`);
 }
 
 function buildSealSvg(persona, scheme) {
@@ -1145,35 +1382,38 @@ function buildSealSvg(persona, scheme) {
   const name = persona === 'dana' ? 'DELTA DANA' : 'DELTA DAVE';
   const topLabel = persona === 'dana' ? 'MEASUREUP · DANA' : 'MEASUREUP · DAVE';
   const topInk = scheme === 'dark' ? pal.bg0 : '#FFFFFF';
+  const ariaLabel = `MeasureUp 3-Gate Verification Seal — ${name}`;
+  const titleText = `MeasureUp Verification Seal — ${name} (${pal.name})`;
 
   const motif =
     persona === 'dana'
-      ? `  <line x1="188" y1="336" x2="324" y2="336" stroke="${pal.secondary}" stroke-width="6" stroke-linecap="round"/>
-  <line x1="188" y1="324" x2="188" y2="348" stroke="${pal.primary}" stroke-width="5" stroke-linecap="round"/>
-  <line x1="324" y1="324" x2="324" y2="348" stroke="${pal.secondary}" stroke-width="5" stroke-linecap="round"/>
-  <circle cx="268" cy="336" r="9" fill="${pal.primary}"/>`
-      : `  <line x1="186" y1="334" x2="326" y2="334" stroke="${pal.ink}" stroke-width="6" stroke-linecap="round"/>
-  <rect x="182" y="320" width="38" height="10" rx="3" fill="${pal.primary}"/>
-  <rect x="292" y="320" width="38" height="10" rx="3" fill="${pal.secondary}"/>
-  <polygon points="256,337 268,354 244,354" fill="${pal.primary}"/>`;
+      ? `  <line x1="188" y1="336" x2="324" y2="336" stroke="${escapeXml(pal.secondary)}" stroke-width="6" stroke-linecap="round"/>
+  <line x1="188" y1="324" x2="188" y2="348" stroke="${escapeXml(pal.primary)}" stroke-width="5" stroke-linecap="round"/>
+  <line x1="324" y1="324" x2="324" y2="348" stroke="${escapeXml(pal.secondary)}" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="268" cy="336" r="9" fill="${escapeXml(pal.primary)}"/>`
+      : `  <line x1="186" y1="334" x2="326" y2="334" stroke="${escapeXml(pal.ink)}" stroke-width="6" stroke-linecap="round"/>
+  <rect x="182" y="320" width="38" height="10" rx="3" fill="${escapeXml(pal.primary)}"/>
+  <rect x="292" y="320" width="38" height="10" rx="3" fill="${escapeXml(pal.secondary)}"/>
+  <polygon points="256,337 268,354 244,354" fill="${escapeXml(pal.primary)}"/>`;
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="MeasureUp 3-Gate Verification Seal — ${name}">
-  <title>MeasureUp Verification Seal — ${name} (${pal.name})</title>
-  <circle cx="256" cy="256" r="244" fill="${pal.bg0}"/>
-  <circle cx="256" cy="256" r="238" fill="none" stroke="${pal.primary}" stroke-width="10"/>
-  <circle cx="256" cy="256" r="218" fill="none" stroke="${pal.secondary}" stroke-width="3" stroke-dasharray="10 8"/>
-  <circle cx="256" cy="256" r="198" fill="none" stroke="${pal.border}" stroke-width="2"/>
-  <rect x="108" y="66" width="296" height="38" rx="19" fill="${pal.primary}"/>
-  <text x="256" y="91" text-anchor="middle" fill="${topInk}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.4">${topLabel}</text>
-  <path d="${deltaD}" fill="${pal.primary}" fill-rule="evenodd"/>
-  <path d="${polarisSvgPath(318, 200, 56)}" fill="${pal.star}"/>
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="${escapeXml(ariaLabel)}">
+  <title>${escapeXml(titleText)}</title>
+  <circle cx="256" cy="256" r="244" fill="${escapeXml(pal.bg0)}"/>
+  <circle cx="256" cy="256" r="238" fill="none" stroke="${escapeXml(pal.primary)}" stroke-width="10"/>
+  <circle cx="256" cy="256" r="218" fill="none" stroke="${escapeXml(pal.secondary)}" stroke-width="3" stroke-dasharray="10 8"/>
+  <circle cx="256" cy="256" r="198" fill="none" stroke="${escapeXml(pal.border)}" stroke-width="2"/>
+  <rect x="108" y="66" width="296" height="38" rx="19" fill="${escapeXml(pal.primary)}"/>
+  <text x="256" y="91" text-anchor="middle" fill="${escapeXml(topInk)}" font-family="${FONT_FAMILIES.mono}" font-size="18" font-weight="700" letter-spacing="1.4">${escapeXml(topLabel)}</text>
+  <path d="${escapeXml(deltaD)}" fill="${escapeXml(pal.primary)}" fill-rule="evenodd"/>
+  <path d="${escapeXml(polarisSvgPath(318, 200, 56))}" fill="${escapeXml(pal.star)}"/>
 ${motif}
-  <path d="${polarisSvgPath(58, 256, 26)}" fill="${pal.star}"/>
-  <path d="${polarisSvgPath(454, 256, 26)}" fill="${pal.star}"/>
-  <rect x="96" y="396" width="320" height="40" rx="20" fill="${pal.card}" stroke="${pal.secondary}" stroke-width="3"/>
-  <text x="256" y="422" text-anchor="middle" fill="${pal.ink}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.2">3-GATE VERIFIED ✦</text>
+  <path d="${escapeXml(polarisSvgPath(58, 256, 26))}" fill="${escapeXml(pal.star)}"/>
+  <path d="${escapeXml(polarisSvgPath(454, 256, 26))}" fill="${escapeXml(pal.star)}"/>
+  <rect x="96" y="396" width="320" height="40" rx="20" fill="${escapeXml(pal.card)}" stroke="${escapeXml(pal.secondary)}" stroke-width="3"/>
+  <text x="256" y="422" text-anchor="middle" fill="${escapeXml(pal.ink)}" font-family="${FONT_FAMILIES.mono}" font-size="18" font-weight="700" letter-spacing="1.2">${escapeXml('3-GATE VERIFIED ✦')}</text>
 </svg>
 `;
+  return assertValidSvgXml(svg, `seal(${persona},${scheme})`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1181,6 +1421,9 @@ ${motif}
 // ---------------------------------------------------------------------------
 
 function writeAsset(relPath, content) {
+  if (relPath.endsWith('.svg')) {
+    assertValidSvgXml(String(content), relPath);
+  }
   const full = path.join(ROOT, relPath);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
@@ -1188,10 +1431,51 @@ function writeAsset(relPath, content) {
   return { relPath, bytes: buf.length };
 }
 
-function buildAllAssets() {
+function buildSvgAssets() {
   const outputs = [];
 
-  // 1. Logos & Alter-Ego Emblems (512x512 SVG + PNG)
+  const danaLightSvg = buildEmblemSvg('dana', 'light');
+  const danaDarkSvg = buildEmblemSvg('dana', 'dark');
+  const daveLightSvg = buildEmblemSvg('dave', 'light');
+  const daveDarkSvg = buildEmblemSvg('dave', 'dark');
+
+  outputs.push(writeAsset('assets/logo.svg', danaLightSvg));
+  outputs.push(writeAsset('assets/logo-dark.svg', danaDarkSvg));
+  outputs.push(writeAsset('assets/dana.svg', danaLightSvg));
+  outputs.push(writeAsset('assets/dana-dark.svg', danaDarkSvg));
+  outputs.push(writeAsset('assets/dave.svg', daveLightSvg));
+  outputs.push(writeAsset('assets/dave-dark.svg', daveDarkSvg));
+
+  outputs.push(writeAsset('assets/hero.svg', buildHeroSvg('light')));
+  outputs.push(writeAsset('assets/hero-dark.svg', buildHeroSvg('dark')));
+
+  const badgePairs = [
+    ['assets/badge', 'dana', 'light'],
+    ['assets/badge-dark', 'dana', 'dark'],
+    ['assets/badge-dave', 'dave', 'light'],
+    ['assets/badge-dave-dark', 'dave', 'dark'],
+  ];
+  for (const [base, persona, scheme] of badgePairs) {
+    outputs.push(writeAsset(`${base}.svg`, buildBadgeSvg(persona, scheme)));
+  }
+
+  const sealPairs = [
+    ['assets/seal', 'dana', 'light'],
+    ['assets/seal-dark', 'dana', 'dark'],
+    ['assets/seal-dave', 'dave', 'light'],
+    ['assets/seal-dave-dark', 'dave', 'dark'],
+  ];
+  for (const [base, persona, scheme] of sealPairs) {
+    outputs.push(writeAsset(`${base}.svg`, buildSealSvg(persona, scheme)));
+  }
+
+  return outputs;
+}
+
+function buildAllAssets() {
+  const outputs = [...buildSvgAssets()];
+
+  // 1. Logos & Alter-Ego Emblems (512x512 PNG)
   const danaLight512 = renderEmblemPng(512, 'dana', 'light', false);
   const danaDark512 = renderEmblemPng(512, 'dana', 'dark', false);
   const daveLight512 = renderEmblemPng(512, 'dave', 'light', false);
@@ -1202,35 +1486,20 @@ function buildAllAssets() {
   const daveLightPng = encodePng(512, 512, daveLight512.rgba);
   const daveDarkPng = encodePng(512, 512, daveDark512.rgba);
 
-  const danaLightSvg = buildEmblemSvg('dana', 'light');
-  const danaDarkSvg = buildEmblemSvg('dana', 'dark');
-  const daveLightSvg = buildEmblemSvg('dave', 'light');
-  const daveDarkSvg = buildEmblemSvg('dave', 'dark');
-
-  outputs.push(writeAsset('assets/logo.svg', danaLightSvg));
   outputs.push(writeAsset('assets/logo.png', danaLightPng));
-  outputs.push(writeAsset('assets/logo-dark.svg', danaDarkSvg));
   outputs.push(writeAsset('assets/logo-dark.png', danaDarkPng));
-
-  outputs.push(writeAsset('assets/dana.svg', danaLightSvg));
   outputs.push(writeAsset('assets/dana.png', danaLightPng));
-  outputs.push(writeAsset('assets/dana-dark.svg', danaDarkSvg));
   outputs.push(writeAsset('assets/dana-dark.png', danaDarkPng));
-
-  outputs.push(writeAsset('assets/dave.svg', daveLightSvg));
   outputs.push(writeAsset('assets/dave.png', daveLightPng));
-  outputs.push(writeAsset('assets/dave-dark.svg', daveDarkSvg));
   outputs.push(writeAsset('assets/dave-dark.png', daveDarkPng));
 
-  // 2. Hero Banners (1200x420 Light + Dark)
+  // 2. Hero Banners (1200x420 Light + Dark PNG)
   const heroLightSurf = renderHeroPng('light');
   const heroDarkSurf = renderHeroPng('dark');
-  outputs.push(writeAsset('assets/hero.svg', buildHeroSvg('light')));
   outputs.push(writeAsset('assets/hero.png', encodePng(1200, 420, heroLightSurf.rgba)));
-  outputs.push(writeAsset('assets/hero-dark.svg', buildHeroSvg('dark')));
   outputs.push(writeAsset('assets/hero-dark.png', encodePng(1200, 420, heroDarkSurf.rgba)));
 
-  // 3. Badges (912x56 Light + Dark × Dana + Dave)
+  // 3. Badges (912x56 Light + Dark × Dana + Dave PNG)
   const badgePairs = [
     ['assets/badge', 'dana', 'light'],
     ['assets/badge-dark', 'dana', 'dark'],
@@ -1239,11 +1508,10 @@ function buildAllAssets() {
   ];
   for (const [base, persona, scheme] of badgePairs) {
     const surf = renderBadgePng(persona, scheme);
-    outputs.push(writeAsset(`${base}.svg`, buildBadgeSvg(persona, scheme)));
     outputs.push(writeAsset(`${base}.png`, encodePng(912, 56, surf.rgba)));
   }
 
-  // 4. Verification Seals (512x512 Light + Dark × Dana + Dave)
+  // 4. Verification Seals (512x512 Light + Dark × Dana + Dave PNG)
   const sealPairs = [
     ['assets/seal', 'dana', 'light'],
     ['assets/seal-dark', 'dana', 'dark'],
@@ -1252,7 +1520,6 @@ function buildAllAssets() {
   ];
   for (const [base, persona, scheme] of sealPairs) {
     const surf = renderSealPng(persona, scheme);
-    outputs.push(writeAsset(`${base}.svg`, buildSealSvg(persona, scheme)));
     outputs.push(writeAsset(`${base}.png`, encodePng(512, 512, surf.rgba)));
   }
 
@@ -1299,13 +1566,19 @@ function buildAllAssets() {
 }
 
 if (require.main === module) {
-  const written = buildAllAssets();
+  const args = new Set(process.argv.slice(2));
+  const svgOnly = args.has('--svg-only');
+  const written = svgOnly ? buildSvgAssets() : buildAllAssets();
   const totalBytes = written.reduce((sum, item) => sum + item.bytes, 0);
-  console.log(`MeasureUp brand kit generated: ${written.length} files (${totalBytes} bytes total)`);
+  const scope = svgOnly ? 'SVG assets' : 'brand kit';
+  console.log(`MeasureUp ${scope} generated: ${written.length} files (${totalBytes} bytes total)`);
 }
 
 module.exports = {
   PALETTES,
+  FONT_FAMILIES,
+  escapeXml,
+  assertValidSvgXml,
   encodePng,
   encodeIco,
   encodeIcns,
@@ -1313,5 +1586,6 @@ module.exports = {
   buildHeroSvg,
   buildBadgeSvg,
   buildSealSvg,
+  buildSvgAssets,
   buildAllAssets,
 };

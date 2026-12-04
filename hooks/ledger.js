@@ -10,6 +10,13 @@ const path = require('path');
 const { createHash } = require('crypto');
 const { execFileSync } = require('child_process');
 const {
+  isPlainObject,
+  readRegularFileBounded,
+  readJsonObjectBounded,
+  writeAtomicNoFollow,
+  appendNoFollow,
+} = require('../lib/fs-safe');
+const {
   configBase,
   normalizePersona,
   writeAtomic,
@@ -17,6 +24,10 @@ const {
   CREW_STORE_FILES,
   getDynamicPersonaRegistry,
 } = require('./lib');
+
+const MAX_LEDGER_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_ANNOTATIONS_BYTES = 8 * 1024 * 1024;
+const MAX_GIT_META_BYTES = 256 * 1024;
 
 const MEASUREUP_FILE = '.measureup.json';
 const RAINMAKER_INBOX_FILE = '.rainmaker-inbox.jsonl';
@@ -1122,7 +1133,7 @@ function readVibesPrismMetrics(root = process.cwd()) {
   if (!fs.existsSync(annotationsPath)) return out;
   out.present = true;
   try {
-    const raw = fs.readFileSync(annotationsPath, 'utf8');
+    const raw = readRegularFileBounded(annotationsPath, MAX_ANNOTATIONS_BYTES, 'ai-audit annotations');
     for (const line of raw.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed.startsWith('{')) continue;
@@ -1468,14 +1479,14 @@ function setGitExclude(root, excluded) {
     let gitDir = gitEntry;
     const stat = fs.statSync(gitEntry);
     if (stat.isFile()) {
-      const match = fs.readFileSync(gitEntry, 'utf8').match(/^gitdir:\s*(.+)$/m);
+      const match = readRegularFileBounded(gitEntry, MAX_GIT_META_BYTES, '.git file').match(/^gitdir:\s*(.+)$/m);
       if (match) gitDir = path.resolve(resolved, match[1].trim());
     }
     const excludeFile = path.join(gitDir, 'info', 'exclude');
     fs.mkdirSync(path.dirname(excludeFile), { recursive: true });
     let current = '';
     try {
-      current = fs.readFileSync(excludeFile, 'utf8');
+      current = readRegularFileBounded(excludeFile, MAX_GIT_META_BYTES, 'git exclude');
     } catch {
       // Fresh exclude file
     }
@@ -1486,7 +1497,7 @@ function setGitExclude(root, excluded) {
     while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
     if (excluded) lines.push(MEASUREUP_FILE);
     const next = lines.length > 0 ? `${lines.join('\n')}\n` : '';
-    fs.writeFileSync(excludeFile, next, 'utf8');
+    writeAtomicNoFollow(excludeFile, next, 'git exclude', 0o644);
   } catch {
     // Best-effort git exclude update
   }
@@ -1497,7 +1508,7 @@ function readLedger(root = process.cwd(), env = process.env) {
   const sharedFile = sharedLedgerFile(root);
   try {
     if (fs.existsSync(localFile)) {
-      const parsed = JSON.parse(fs.readFileSync(localFile, 'utf8'));
+      const parsed = readJsonObjectBounded(localFile, MAX_LEDGER_FILE_BYTES, 'local measureup ledger');
       const clean = sanitizeLedger(Object.assign({}, parsed, { shared: parsed.shared === false ? false : true }));
       if (clean.shared === false) return clean;
     }
@@ -1506,7 +1517,7 @@ function readLedger(root = process.cwd(), env = process.env) {
   }
   try {
     if (fs.existsSync(sharedFile)) {
-      const parsed = JSON.parse(fs.readFileSync(sharedFile, 'utf8'));
+      const parsed = readJsonObjectBounded(sharedFile, MAX_LEDGER_FILE_BYTES, 'shared measureup ledger');
       return sanitizeLedger(Object.assign({}, parsed, { shared: parsed.shared !== false }));
     }
   } catch {
@@ -1582,8 +1593,8 @@ function readCrewPeerStores(root = process.cwd(), env = process.env) {
     const fullPath = path.join(resolvedRoot, fileName);
     if (!fs.existsSync(fullPath)) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const parsed = readJsonObjectBounded(fullPath, MAX_LEDGER_FILE_BYTES, `peer store ${fileName}`);
+      if (isPlainObject(parsed)) {
         peers[id] = parsed;
         presentPeers.push(id);
       }
@@ -1597,7 +1608,7 @@ function readCrewPeerStores(root = process.cwd(), env = process.env) {
   const inboxPath = path.join(resolvedRoot, RAINMAKER_INBOX_FILE);
   if (fs.existsSync(inboxPath)) {
     try {
-      const raw = fs.readFileSync(inboxPath, 'utf8');
+      const raw = readRegularFileBounded(inboxPath, MAX_LEDGER_FILE_BYTES, RAINMAKER_INBOX_FILE);
       for (const line of raw.split('\n')) {
         const trimmed = line.trim();
         if (!trimmed.startsWith('{')) continue;
@@ -1709,8 +1720,7 @@ function appendInboxProposal(root = process.cwd(), proposal = {}) {
   }
 
   const inboxPath = path.join(resolvedRoot, RAINMAKER_INBOX_FILE);
-  fs.mkdirSync(path.dirname(inboxPath), { recursive: true });
-  fs.appendFileSync(inboxPath, payload, 'utf8');
+  appendNoFollow(inboxPath, payload, RAINMAKER_INBOX_FILE, 0o600);
   return record;
 }
 
