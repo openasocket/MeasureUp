@@ -308,13 +308,13 @@ test('SVG generator parity: build*Svg() outputs match all 16 committed assets/*.
   ];
 
   for (const [rel, generated] of expectedMap) {
-    const onDisk = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const onDisk = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
     assert.equal(onDisk, generated, `${rel} is out of sync with scripts/build-assets.js (run --svg-only)`);
   }
 
   // Verify duplicate (MeasureUp) in emblem <title> is eliminated
   for (const rel of ['assets/logo.svg', 'assets/logo-dark.svg', 'assets/dana.svg', 'assets/dana-dark.svg', 'assets/dave.svg', 'assets/dave-dark.svg']) {
-    const onDisk = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const onDisk = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
     const titleMatch = onDisk.match(/<title>([^<]+)<\/title>/);
     assert.ok(titleMatch, `${rel}: missing <title>`);
     const occurrences = titleMatch[1].match(/MeasureUp/g) || [];

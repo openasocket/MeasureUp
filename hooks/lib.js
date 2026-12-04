@@ -335,7 +335,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   for (const candidate of [SKILL_PATH, AGENTS_PATH]) {
     try {
       const raw = readRegularFileBounded(candidate, MAX_RULE_BYTES, 'measureup rules');
-      body = raw.replace(/^---[\s\S]*?---\s*/, '').trim();
+      body = raw.replace(/\r\n/g, '\n').replace(/^---[\s\S]*?---\s*/, '').trim();
       if (body) break;
     } catch {
       // Try next fallback
