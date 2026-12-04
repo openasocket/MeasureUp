@@ -10,3 +10,5 @@ dist/
 coverage/
 /rustygraphify-out/
 /.sloptimize/
+rustygraphify-out/
+.maestro/

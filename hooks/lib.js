@@ -9,6 +9,12 @@ const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
 const {
+  isPlainObject,
+  readRegularFileBounded,
+  readJsonObjectBounded,
+  writeAtomicNoFollow,
+} = require('../lib/fs-safe');
+const {
   CREW_PIPELINE_ORDER,
   CORE_PERSONA_PRIORITIES,
   CORE_PERSONA_IDS,
@@ -33,8 +39,10 @@ const VALID_TOOLING_MODES = new Set(['auto', 'enabled', 'disabled']);
 const SAFE_BIN_NAME_RE = /^[A-Za-z0-9._-]+$/;
 const TOOLING_CONTROL_RE = /[\r\n\0]/;
 const MAX_CREW_REGISTRY_BYTES = 1024 * 1024;
-
-let atomicNonce = 0;
+const MAX_CONFIG_BYTES = 1024 * 1024;
+const MAX_STATE_BYTES = 64 * 1024;
+const MAX_RULE_BYTES = 512 * 1024;
+const SAFE_WIN_PATHEXT = new Set(['.exe', '.cmd', '.bat']);
 
 function normalizeLevel(value) {
   const v = String(value || '').trim().toLowerCase();
@@ -81,8 +89,7 @@ function configPath(env = process.env) {
 
 function readConfig(env = process.env) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(configPath(env), 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return readJsonObjectBounded(configPath(env), MAX_CONFIG_BYTES, 'measureup config.json');
   } catch {
     return {};
   }
@@ -123,26 +130,14 @@ function personaStatePath(sessionId, env = process.env) {
 }
 
 function writeAtomic(filePath, content, mode = 0o600) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`;
-  try {
-    fs.writeFileSync(tmpFile, content, { encoding: 'utf8', mode });
-    fs.renameSync(tmpFile, filePath);
-  } catch (err) {
-    try {
-      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-    } catch {
-      // Best-effort temp cleanup
-    }
-    throw err;
-  }
+  writeAtomicNoFollow(filePath, content, 'measureup state file', mode);
 }
 
 function readLevel(sessionId, env = process.env) {
   const file = statePath(sessionId, env);
   if (file) {
     try {
-      const value = normalizeLevel(fs.readFileSync(file, 'utf8'));
+      const value = normalizeLevel(readRegularFileBounded(file, MAX_STATE_BYTES, 'measureup level state'));
       if (value) return value;
     } catch {
       // No state written yet
@@ -170,7 +165,7 @@ function readPersona(sessionId, env = process.env) {
   const file = personaStatePath(sessionId, env);
   if (file) {
     try {
-      const value = normalizePersona(fs.readFileSync(file, 'utf8'));
+      const value = normalizePersona(readRegularFileBounded(file, MAX_STATE_BYTES, 'measureup persona state'));
       if (value) return value;
     } catch {
       // No persona state written yet
@@ -203,13 +198,13 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
     const file = guardStatsPath(env);
     let data = { total: 0, sessions: {}, projects: {}, byKind: {} };
     try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (parsed && typeof parsed === 'object') {
+      const parsed = readJsonObjectBounded(file, MAX_CONFIG_BYTES, 'guard-stats.json');
+      if (isPlainObject(parsed)) {
         data = {
           total: Number(parsed.total) || 0,
-          sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-          projects: parsed.projects && typeof parsed.projects === 'object' ? parsed.projects : {},
-          byKind: parsed.byKind && typeof parsed.byKind === 'object' ? parsed.byKind : {},
+          sessions: isPlainObject(parsed.sessions) ? parsed.sessions : {},
+          projects: isPlainObject(parsed.projects) ? parsed.projects : {},
+          byKind: isPlainObject(parsed.byKind) ? parsed.byKind : {},
         };
       }
     } catch {
@@ -241,13 +236,13 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
 
 function readGuardStats(env = process.env) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(guardStatsPath(env), 'utf8'));
-    if (parsed && typeof parsed === 'object') {
+    const parsed = readJsonObjectBounded(guardStatsPath(env), MAX_CONFIG_BYTES, 'guard-stats.json');
+    if (isPlainObject(parsed)) {
       return {
         total: Number(parsed.total) || 0,
-        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-        projects: parsed.projects && typeof parsed.projects === 'object' ? parsed.projects : {},
-        byKind: parsed.byKind && typeof parsed.byKind === 'object' ? parsed.byKind : {},
+        sessions: isPlainObject(parsed.sessions) ? parsed.sessions : {},
+        projects: isPlainObject(parsed.projects) ? parsed.projects : {},
+        byKind: isPlainObject(parsed.byKind) ? parsed.byKind : {},
       };
     }
   } catch {
@@ -277,7 +272,8 @@ function readInput(timeoutMs = 1000) {
       cleanup();
       const raw = Buffer.concat(chunks, totalBytes).toString('utf8').replace(/^\uFEFF/, '');
       try {
-        resolve(JSON.parse(raw || '{}'));
+        const parsed = JSON.parse(raw || '{}');
+        resolve(isPlainObject(parsed) ? parsed : {});
       } catch {
         resolve({});
       }
@@ -338,7 +334,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   let body = '';
   for (const candidate of [SKILL_PATH, AGENTS_PATH]) {
     try {
-      const raw = fs.readFileSync(candidate, 'utf8');
+      const raw = readRegularFileBounded(candidate, MAX_RULE_BYTES, 'measureup rules');
       body = raw.replace(/^---[\s\S]*?---\s*/, '').trim();
       if (body) break;
     } catch {
@@ -371,29 +367,35 @@ function sanitizePromptPath(raw) {
   return trimmed;
 }
 
-function findExecutableOnPath(binName, env = process.env) {
+function findExecutableOnPath(binName, env = process.env, opts = {}) {
   if (typeof binName !== 'string' || !SAFE_BIN_NAME_RE.test(binName)) return null;
   const effectiveEnv = env && typeof env === 'object' ? env : process.env;
+  const platform = (opts && opts.platform) || process.platform;
+  const isWin = platform === 'win32';
   const pathVar = effectiveEnv.PATH || effectiveEnv.Path || '';
   if (!pathVar) return null;
-  const dirs = String(pathVar).split(path.delimiter).filter(Boolean);
-  const exts =
-    process.platform === 'win32'
-      ? String(effectiveEnv.PATHEXT || '.EXE;.CMD;.BAT')
-          .split(';')
-          .map((e) => e.trim())
-          .filter(Boolean)
-      : [''];
+  const delimiter = isWin ? ';' : ':';
+  const dirs = String(pathVar).split(delimiter).filter(Boolean);
+  let exts;
+  if (isWin) {
+    const rawExts = String(effectiveEnv.PATHEXT || '.EXE;.CMD;.BAT')
+      .split(';')
+      .map((e) => e.trim().toLowerCase())
+      .filter((e) => SAFE_WIN_PATHEXT.has(e));
+    exts = rawExts.length > 0 ? [...new Set(rawExts)] : ['.exe', '.cmd', '.bat'];
+  } else {
+    exts = [''];
+  }
   for (const dir of dirs) {
     for (const ext of exts) {
       const candidate =
-        process.platform === 'win32' && ext && !binName.toLowerCase().endsWith(ext.toLowerCase())
+        isWin && ext && !binName.toLowerCase().endsWith(ext)
           ? path.join(dir, `${binName}${ext}`)
           : path.join(dir, binName);
       try {
         const st = fs.statSync(candidate);
         if (!st.isFile()) continue;
-        if (process.platform !== 'win32') {
+        if (!isWin) {
           fs.accessSync(candidate, fs.constants.X_OK);
         }
         return candidate;
@@ -408,17 +410,10 @@ function findExecutableOnPath(binName, env = process.env) {
 function readCrewRegistryTooling(env = process.env) {
   try {
     const regPath = path.join(crewConfigDir(env), 'registry.json');
-    const st = fs.lstatSync(regPath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_CREW_REGISTRY_BYTES) {
-      return {};
-    }
-    const parsed = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-    const execModel = parsed && typeof parsed === 'object' ? parsed.executiveModel : null;
-    if (!execModel || typeof execModel !== 'object') return {};
-    const ti =
-      execModel.toolingIntegration && typeof execModel.toolingIntegration === 'object'
-        ? execModel.toolingIntegration
-        : {};
+    const parsed = readJsonObjectBounded(regPath, MAX_CREW_REGISTRY_BYTES, 'crew registry.json');
+    const execModel = isPlainObject(parsed.executiveModel) ? parsed.executiveModel : null;
+    if (!execModel) return {};
+    const ti = isPlainObject(execModel.toolingIntegration) ? execModel.toolingIntegration : {};
     return {
       sloptimize: normalizeToolingMode(ti.sloptimize),
       graphNavigation: normalizeToolingMode(ti.graphNavigation),

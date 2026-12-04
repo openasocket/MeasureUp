@@ -1,6 +1,6 @@
 {
   "name": "measureup",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.",
   "skills": "skills/"
 }

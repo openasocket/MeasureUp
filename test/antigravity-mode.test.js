@@ -151,6 +151,39 @@ test('antigravity-mode: syncAllHarnesses round-trip (skills -> agents), dry-run 
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents.disabled', 'measureup-auditor.md')), true);
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'skills', 'measureup', 'SKILL.md')), true);
 
+    // Both plugin.json and .cursor-plugin/plugin.json must strip dangling "agents" in skills mode
+    const rootManifestSkills = JSON.parse(fs.readFileSync(path.join(agyPluginDir, 'plugin.json'), 'utf8'));
+    const cursorManifestSkills = JSON.parse(
+      fs.readFileSync(path.join(agyPluginDir, '.cursor-plugin', 'plugin.json'), 'utf8')
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(rootManifestSkills, 'agents'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cursorManifestSkills, 'agents'), false);
+
+    // Idempotent repair: re-introducing stale dangling "agents" while agents/ is absent gets stripped
+    rootManifestSkills.agents = './agents';
+    cursorManifestSkills.agents = './agents';
+    fs.writeFileSync(path.join(agyPluginDir, 'plugin.json'), JSON.stringify(rootManifestSkills, null, 2) + '\n');
+    fs.writeFileSync(
+      path.join(agyPluginDir, '.cursor-plugin', 'plugin.json'),
+      JSON.stringify(cursorManifestSkills, null, 2) + '\n'
+    );
+    const repairRes = agyMode.applyAntigravityPluginMode(agyPluginDir, 'skills');
+    assert.equal(repairRes.changed, true);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(
+        JSON.parse(fs.readFileSync(path.join(agyPluginDir, 'plugin.json'), 'utf8')),
+        'agents'
+      ),
+      false
+    );
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(
+        JSON.parse(fs.readFileSync(path.join(agyPluginDir, '.cursor-plugin', 'plugin.json'), 'utf8')),
+        'agents'
+      ),
+      false
+    );
+
     // Other harnesses (e.g. Cursor) must keep agents/ untouched
     assert.equal(fs.existsSync(path.join(cursorDir, 'agents', 'measureup.md')), true);
     // Repo agents/ must remain untouched
@@ -181,6 +214,14 @@ test('antigravity-mode: syncAllHarnesses round-trip (skills -> agents), dry-run 
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents.disabled')), false);
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents', 'measureup.md')), true);
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents', 'measureup-auditor.md')), true);
+
+    // Both plugin.json and .cursor-plugin/plugin.json must restore "agents": "./agents" in agents mode
+    const rootManifestAgents = JSON.parse(fs.readFileSync(path.join(agyPluginDir, 'plugin.json'), 'utf8'));
+    const cursorManifestAgents = JSON.parse(
+      fs.readFileSync(path.join(agyPluginDir, '.cursor-plugin', 'plugin.json'), 'utf8')
+    );
+    assert.equal(rootManifestAgents.agents, './agents');
+    assert.equal(cursorManifestAgents.agents, './agents');
 
     const geminiAgentsText = fs.readFileSync(geminiMdPath, 'utf8');
     assert.equal(geminiAgentsText.includes(agyMode.FENCE_START), false);
@@ -242,6 +283,87 @@ test('antigravity-mode: rejects symlinks on pluginDir, agents, agents.disabled, 
       () => agyMode.syncAntigravityGlobalRule(homeSymDir, 'skills'),
       /Refused symlink/
     );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('antigravity-mode: fresh agents/ beats stale agents.disabled/, skills cleans stale disabled files, and absent agents/ never injects dangling manifest.agents', () => {
+  const tmp = makeTempDir('mu-agy-regress-');
+  try {
+    // 1. skills -> agents after fresh agents/ sync: keep fresh agents/, drop stale agents.disabled/
+    const pluginFresh = path.join(tmp, 'plugin-fresh');
+    fs.mkdirSync(path.join(pluginFresh, 'agents'), { recursive: true });
+    fs.mkdirSync(path.join(pluginFresh, 'agents.disabled'), { recursive: true });
+    fs.mkdirSync(path.join(pluginFresh, '.cursor-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(pluginFresh, 'agents', 'measureup.md'), '# fresh v2\n', 'utf8');
+    fs.writeFileSync(path.join(pluginFresh, 'agents.disabled', 'measureup.md'), '# stale v1\n', 'utf8');
+    fs.writeFileSync(path.join(pluginFresh, 'agents.disabled', 'obsolete.md'), '# obsolete\n', 'utf8');
+    fs.writeFileSync(path.join(pluginFresh, 'plugin.json'), JSON.stringify({ name: 'measureup' }, null, 2) + '\n');
+    fs.writeFileSync(
+      path.join(pluginFresh, '.cursor-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'measureup' }, null, 2) + '\n'
+    );
+
+    const agentsRes = agyMode.applyAntigravityPluginMode(pluginFresh, 'agents');
+    assert.equal(agentsRes.changed, true);
+    assert.equal(fs.existsSync(path.join(pluginFresh, 'agents.disabled')), false);
+    assert.equal(
+      fs.readFileSync(path.join(pluginFresh, 'agents', 'measureup.md'), 'utf8'),
+      '# fresh v2\n',
+      'fresh agents/ must NOT be overwritten by stale agents.disabled/'
+    );
+    assert.equal(
+      fs.existsSync(path.join(pluginFresh, 'agents', 'obsolete.md')),
+      false,
+      'stale files from agents.disabled/ must not leak into fresh agents/'
+    );
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pluginFresh, 'plugin.json'), 'utf8')).agents, './agents');
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(pluginFresh, '.cursor-plugin', 'plugin.json'), 'utf8')).agents,
+      './agents'
+    );
+
+    // 2. skills mode when both fresh agents/ and stale agents.disabled/ exist: stale disabled files removed before copy
+    const pluginSkillsClean = path.join(tmp, 'plugin-skills-clean');
+    fs.mkdirSync(path.join(pluginSkillsClean, 'agents'), { recursive: true });
+    fs.mkdirSync(path.join(pluginSkillsClean, 'agents.disabled'), { recursive: true });
+    fs.writeFileSync(path.join(pluginSkillsClean, 'agents', 'measureup.md'), '# fresh v3\n', 'utf8');
+    fs.writeFileSync(path.join(pluginSkillsClean, 'agents.disabled', 'deleted-agent.md'), '# deleted\n', 'utf8');
+
+    const skillsRes = agyMode.applyAntigravityPluginMode(pluginSkillsClean, 'skills');
+    assert.equal(skillsRes.changed, true);
+    assert.equal(fs.existsSync(path.join(pluginSkillsClean, 'agents')), false);
+    assert.equal(
+      fs.readFileSync(path.join(pluginSkillsClean, 'agents.disabled', 'measureup.md'), 'utf8'),
+      '# fresh v3\n'
+    );
+    assert.equal(
+      fs.existsSync(path.join(pluginSkillsClean, 'agents.disabled', 'deleted-agent.md')),
+      false,
+      'stale agents.disabled/ files must not linger after fresh skills-mode sync'
+    );
+
+    // 3. agents mode with neither agents/ nor agents.disabled/ must NOT inject dangling manifest.agents
+    const pluginNoAgents = path.join(tmp, 'plugin-no-agents');
+    fs.mkdirSync(path.join(pluginNoAgents, '.cursor-plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginNoAgents, 'plugin.json'),
+      JSON.stringify({ name: 'measureup', version: '0.1.0' }, null, 2) + '\n'
+    );
+    fs.writeFileSync(
+      path.join(pluginNoAgents, '.cursor-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'measureup', version: '0.1.0', agents: './agents' }, null, 2) + '\n'
+    );
+
+    const noAgentsRes = agyMode.applyAntigravityPluginMode(pluginNoAgents, 'agents');
+    assert.equal(noAgentsRes.changed, true);
+    const rootManifest = JSON.parse(fs.readFileSync(path.join(pluginNoAgents, 'plugin.json'), 'utf8'));
+    const cursorManifest = JSON.parse(
+      fs.readFileSync(path.join(pluginNoAgents, '.cursor-plugin', 'plugin.json'), 'utf8')
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(rootManifest, 'agents'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(cursorManifest, 'agents'), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -15,7 +15,16 @@
 const fs = require('fs');
 const path = require('path');
 const { createHash } = require('crypto');
+const {
+  readRegularFileBounded,
+  readJsonObjectBounded,
+  appendNoFollow,
+} = require('../lib/fs-safe');
 const { configBase, writeAtomic } = require('./lib');
+
+const MAX_MEMORY_JSONL_BYTES = 4 * 1024 * 1024;
+const MAX_LEARNED_SKILL_BYTES = 256 * 1024;
+const MAX_CANON_TRUTH_BYTES = 1024 * 1024;
 const {
   sanitizeText,
   sanitizeStringList,
@@ -658,7 +667,7 @@ function serializeJsonlLine(record) {
 function readJsonlRecords(filePath) {
   if (!fs.existsSync(filePath)) return [];
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
+    const raw = readRegularFileBounded(filePath, MAX_MEMORY_JSONL_BYTES, 'memory jsonl');
     const out = [];
     for (const line of raw.split('\n')) {
       const trimmed = line.trim();
@@ -687,7 +696,7 @@ function writeJsonlRecords(filePath, records) {
 function appendJsonlRecord(filePath, record) {
   ensurePrivateDir(path.dirname(filePath));
   const line = serializeJsonlLine(record);
-  fs.appendFileSync(filePath, line, { encoding: 'utf8', mode: 0o600 });
+  appendNoFollow(filePath, line, 'memory jsonl', 0o600);
   return JSON.parse(line);
 }
 
@@ -973,7 +982,10 @@ function readLearnedSkills(opts = {}) {
       const fullPath = canonicalizeContained(paths.learnedSkillsDir, name);
       const lst = fs.lstatSync(fullPath);
       if (lst.isSymbolicLink() || !lst.isFile()) continue;
-      const parsed = parseLearnedSkillMarkdown(fs.readFileSync(fullPath, 'utf8'), slug);
+      const parsed = parseLearnedSkillMarkdown(
+        readRegularFileBounded(fullPath, MAX_LEARNED_SKILL_BYTES, `learned skill ${name}`),
+        slug
+      );
       parsed.filePath = fullPath;
       out.push(parsed);
     } catch {
@@ -1150,8 +1162,7 @@ function readTeamCanonTruth(opts = {}) {
   const paths = resolveMemoryPaths(opts);
   if (!fs.existsSync(paths.canonTruthFile)) return null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(paths.canonTruthFile, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    return readJsonObjectBounded(paths.canonTruthFile, MAX_CANON_TRUTH_BYTES, 'canon-truth.json');
   } catch {
     return null;
   }

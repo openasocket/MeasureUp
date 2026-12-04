@@ -22,7 +22,7 @@ MeasureUp/
 ├── SPEC.md                                   # This engineering specification
 ├── README.md                                 # Product documentation, Dual Adaptive visual kit, 3 Gates, 8-harness install guide
 ├── LICENSE                                   # MIT License (Copyright (c) 2026 measureup contributors)
-├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.1.5")
+├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.1.6")
 ├── plugin.json                               # Root universal plugin manifest (NO hooks key)
 ├── gemini-extension.json                     # Gemini CLI manifest (contextFileName: "AGENTS.md")
 ├── favicon.ico                               # Multi-resolution root favicon (Delta Dana default)

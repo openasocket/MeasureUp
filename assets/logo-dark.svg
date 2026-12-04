@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Delta Dana (MeasureUp) — Terminal Slate Dark">
-  <title>MeasureUp — Delta Dana (MeasureUp) (Terminal Slate Dark)</title>
+  <title>MeasureUp — Delta Dana (Terminal Slate Dark)</title>
   <defs>
     <linearGradient id="bg-dana-dark" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#0B1120"/>
@@ -30,7 +30,7 @@
   <circle cx="364" cy="154" r="96" fill="url(#glow-dana-dark)"/>
   <path d="M256.0 101.5 L392.1 346.8 L119.9 346.8 Z M247.6 163.7 L333.3 319.9 L160.3 319.9 Z" fill="#14B8A6" fill-rule="evenodd"/>
   <line x1="208" y1="286" x2="292" y2="286" stroke="#38BDF8" stroke-width="4" stroke-linecap="round"/>
-  <!-- Confidence-Interval Caliper [---*---] -->
+  <!-- Confidence-Interval Caliper -->
   <line x1="138" y1="382" x2="374" y2="382" stroke="#F1F5F9" stroke-opacity="0.88" stroke-width="6" stroke-linecap="round"/>
   <line x1="138" y1="364" x2="138" y2="400" stroke="#14B8A6" stroke-width="6" stroke-linecap="round"/>
   <line x1="374" y1="364" x2="374" y2="400" stroke="#38BDF8" stroke-width="6" stroke-linecap="round"/>
