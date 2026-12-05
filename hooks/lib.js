@@ -4,7 +4,6 @@
 // guard telemetry counters, bounded stdin I/O, rules loader, and 13-persona ensemble exports.
 // Zero external dependencies, no network calls, writes only its own state files.
 
-const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
@@ -29,20 +28,23 @@ const {
   detectCrewEnsemble,
   formatEnsembleRules,
 } = require('./ensemble');
+const {
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
+  findExecutableOnPath,
+  readCrewRegistryTooling,
+  resolveToolingState,
+  formatToolingDirective,
+} = require('./tooling');
 
 const LEVELS = ['lite', 'full', 'paranoid'];
 const DEFAULT_LEVEL = 'full';
 const PERSONAS = ['dana', 'dave'];
 const DEFAULT_PERSONA = 'dana';
 const MAX_INPUT = 4 * 1024 * 1024;
-const VALID_TOOLING_MODES = new Set(['auto', 'enabled', 'disabled']);
-const SAFE_BIN_NAME_RE = /^[A-Za-z0-9._-]+$/;
-const TOOLING_CONTROL_RE = /[\r\n\0]/;
-const MAX_CREW_REGISTRY_BYTES = 1024 * 1024;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_STATE_BYTES = 64 * 1024;
 const MAX_RULE_BYTES = 512 * 1024;
-const SAFE_WIN_PATHEXT = new Set(['.exe', '.cmd', '.bat']);
 
 function normalizeLevel(value) {
   const v = String(value || '').trim().toLowerCase();
@@ -350,176 +352,6 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
     'Switch with /measureup, /delta, /dana, /dave, $measureup, or @measureup, then lite, full, paranoid, or off.\n\n' +
     body
   );
-}
-
-function normalizeToolingMode(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const v = String(value).trim().toLowerCase();
-  if (v === 'true' || v === 'on' || v === '1' || v === 'yes') return 'enabled';
-  if (v === 'false' || v === 'off' || v === '0' || v === 'no') return 'disabled';
-  return VALID_TOOLING_MODES.has(v) ? v : null;
-}
-
-function sanitizePromptPath(raw) {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || TOOLING_CONTROL_RE.test(trimmed)) return null;
-  return trimmed;
-}
-
-function findExecutableOnPath(binName, env = process.env, opts = {}) {
-  if (typeof binName !== 'string' || !SAFE_BIN_NAME_RE.test(binName)) return null;
-  const effectiveEnv = env && typeof env === 'object' ? env : process.env;
-  const platform = (opts && opts.platform) || process.platform;
-  const isWin = platform === 'win32';
-  const pathVar = effectiveEnv.PATH || effectiveEnv.Path || '';
-  if (!pathVar) return null;
-  const delimiter = isWin ? ';' : ':';
-  const dirs = String(pathVar).split(delimiter).filter(Boolean);
-  let exts;
-  if (isWin) {
-    const rawExts = String(effectiveEnv.PATHEXT || '.EXE;.CMD;.BAT')
-      .split(';')
-      .map((e) => e.trim().toLowerCase())
-      .filter((e) => SAFE_WIN_PATHEXT.has(e));
-    exts = rawExts.length > 0 ? [...new Set(rawExts)] : ['.exe', '.cmd', '.bat'];
-  } else {
-    exts = [''];
-  }
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const candidate =
-        isWin && ext && !binName.toLowerCase().endsWith(ext)
-          ? path.join(dir, `${binName}${ext}`)
-          : path.join(dir, binName);
-      try {
-        const st = fs.statSync(candidate);
-        if (!st.isFile()) continue;
-        if (!isWin) {
-          fs.accessSync(candidate, fs.constants.X_OK);
-        }
-        return candidate;
-      } catch {
-        // Keep scanning PATH
-      }
-    }
-  }
-  return null;
-}
-
-function readCrewRegistryTooling(env = process.env) {
-  try {
-    const regPath = path.join(crewConfigDir(env), 'registry.json');
-    const parsed = readJsonObjectBounded(regPath, MAX_CREW_REGISTRY_BYTES, 'crew registry.json');
-    const execModel = isPlainObject(parsed.executiveModel) ? parsed.executiveModel : null;
-    if (!execModel) return {};
-    const ti = isPlainObject(execModel.toolingIntegration) ? execModel.toolingIntegration : {};
-    return {
-      sloptimize: normalizeToolingMode(ti.sloptimize),
-      graphNavigation: normalizeToolingMode(ti.graphNavigation),
-      sloptimizePromptPath: sanitizePromptPath(ti.sloptimizePromptPath || execModel.sloptimizePromptPath),
-      graphNavigationPromptPath: sanitizePromptPath(
-        ti.graphNavigationPromptPath || execModel.graphNavigationPromptPath
-      ),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function resolveToolingState(cwd = process.cwd(), env = process.env) {
-  const effectiveEnv = env && typeof env === 'object' ? env : process.env;
-  const cfg = readConfig(effectiveEnv);
-  const cfgTooling = cfg && typeof cfg.tooling === 'object' && cfg.tooling ? cfg.tooling : {};
-  const crewReg = readCrewRegistryTooling(effectiveEnv);
-
-  const stDisabledEnv =
-    effectiveEnv.ST_DISABLED === '1' ||
-    String(effectiveEnv.ST_DISABLED || '').trim().toLowerCase() === 'true' ||
-    effectiveEnv.CREW_SLOPTIMIZE_ENABLED === '0';
-  const graphDisabledEnv = effectiveEnv.CREW_GRAPH_NAVIGATION_ENABLED === '0';
-
-  const sloptimizeMode =
-    normalizeToolingMode(effectiveEnv.CREW_SLOPTIMIZE_MODE) ||
-    normalizeToolingMode(cfgTooling.sloptimize) ||
-    crewReg.sloptimize ||
-    'auto';
-
-  const graphNavigationMode =
-    normalizeToolingMode(effectiveEnv.CREW_GRAPH_NAVIGATION_MODE) ||
-    normalizeToolingMode(cfgTooling.graphNavigation) ||
-    crewReg.graphNavigation ||
-    'auto';
-
-  const stBin = findExecutableOnPath('st', effectiveEnv);
-  const rustygraphifyBin = findExecutableOnPath('rustygraphify', effectiveEnv);
-  const hasLocalGraph = Boolean(cwd && fs.existsSync(path.join(cwd, 'rustygraphify-out', 'graph.json')));
-  const hasSlopServer = Boolean(
-    (effectiveEnv.SLOP_SERVER_URL && String(effectiveEnv.SLOP_SERVER_URL).trim()) ||
-      (cwd && fs.existsSync(path.join(cwd, '.sloptimize')))
-  );
-
-  let sloptimizeActive = false;
-  let sloptimizeReason = 'st-absent';
-  if (stDisabledEnv) {
-    sloptimizeReason = 'ST_DISABLED=1';
-  } else if (sloptimizeMode === 'disabled') {
-    sloptimizeReason = 'disabled';
-  } else if (stBin) {
-    sloptimizeActive = true;
-    sloptimizeReason = 'active';
-  }
-
-  let graphNavigationActive = false;
-  let graphNavigationReason = 'repo-unconfigured';
-  if (graphDisabledEnv || graphNavigationMode === 'disabled') {
-    graphNavigationReason = 'disabled';
-  } else if (!stBin && !rustygraphifyBin) {
-    graphNavigationReason = 'tools-absent';
-  } else if (hasLocalGraph || hasSlopServer) {
-    graphNavigationActive = true;
-    graphNavigationReason = hasLocalGraph ? 'graph-local' : 'server-configured';
-  }
-
-  const sloptimizePromptPath = sloptimizeActive
-    ? sanitizePromptPath(effectiveEnv.CREW_SLOPTIMIZE_PROMPT) ||
-      sanitizePromptPath(cfgTooling.sloptimizePromptPath) ||
-      crewReg.sloptimizePromptPath ||
-      null
-    : null;
-
-  const graphNavigationPromptPath = graphNavigationActive
-    ? sanitizePromptPath(effectiveEnv.CREW_GRAPH_NAVIGATION_PROMPT) ||
-      sanitizePromptPath(cfgTooling.graphNavigationPromptPath) ||
-      crewReg.graphNavigationPromptPath ||
-      null
-    : null;
-
-  return {
-    sloptimizeMode,
-    graphNavigationMode,
-    sloptimizeActive,
-    sloptimizeReason,
-    graphNavigationActive,
-    graphNavigationReason,
-    stDetected: Boolean(stBin),
-    rustygraphifyDetected: Boolean(rustygraphifyBin),
-    hasLocalGraph,
-    hasSlopServer,
-    sloptimizePromptPath,
-    graphNavigationPromptPath,
-  };
-}
-
-function formatToolingDirective(state) {
-  if (!state || typeof state !== 'object') return '';
-  const stPart = state.sloptimizeActive
-    ? 'st=on (prefix cmds with st; lazy-load $CREW_SLOPTIMIZE_PROMPT if needed)'
-    : `st=off (${state.sloptimizeReason}; ordinary cmds, zero st prefixing)`;
-  const gnPart = state.graphNavigationActive
-    ? 'graph-nav=on (lazy-load $CREW_GRAPH_NAVIGATION_PROMPT for cross-file audits)'
-    : `graph-nav=off (${state.graphNavigationReason}; ordinary search)`;
-  return `Tooling: ${stPart} · ${gnPart}`;
 }
 
 module.exports = {
