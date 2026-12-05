@@ -351,6 +351,43 @@ test('AGENTS.md <= 110 lines, SKILL.md verbatim parity, shared pitch, README <pi
   }
   assert.ok(memorySkill.includes('$CREW_CONFIG_DIR'), 'skills/measureup-memory/SKILL.md missing $CREW_CONFIG_DIR');
   assert.ok(memorySkill.includes('[CREW-SYNC'), 'skills/measureup-memory/SKILL.md missing [CREW-SYNC');
+
+  // Fleet-wide commit trailer, structured commit body & explicit release notes policy
+  for (const rel of [
+    'AGENTS.md',
+    'skills/measureup/SKILL.md',
+    'agents/measureup.md',
+    '.github/copilot-instructions.md',
+    'rules/measureup.mdc',
+    'CREW_PROTOCOL.md',
+    'SPEC.md',
+  ]) {
+    const doc = readText(rel);
+    for (const token of [
+      'Crew: MeasureUp',
+      'https://thecrewis.here/measureup',
+      'CREW_GIT_TRAILERS=0',
+      '"gitTrailers": false',
+      'plan.gitTrailer',
+      'bulleted body',
+      '--notes',
+      "## What's Changed",
+      '**Full Changelog**',
+      '--generate-notes',
+    ]) {
+      assert.ok(doc.includes(token), `${rel} missing commit/release policy token: ${token}`);
+    }
+  }
+
+  // Every skills/*/SKILL.md description <= 140 UTF-8 bytes
+  for (const ent of fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })) {
+    if (!ent.isDirectory()) continue;
+    const raw = readText(path.join('skills', ent.name, 'SKILL.md'));
+    const m = raw.match(/^description:\s*"?(.*?)"?\s*$/m);
+    assert.ok(m, `skills/${ent.name}/SKILL.md missing description`);
+    const bytes = Buffer.byteLength(m[1], 'utf8');
+    assert.ok(bytes <= 140, `skills/${ent.name}/SKILL.md description is ${bytes} UTF-8 bytes (> 140 cap)`);
+  }
 });
 
 test('Forbidden internal/legacy terms & zero local home/workspace paths across tracked files', () => {

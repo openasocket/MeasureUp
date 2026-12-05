@@ -290,3 +290,11 @@ Cost/Margin: margin=83.97% (floor 70.0%), $/Ship=$0.42, VV/$=2.34, localControlP
 - **VIBES Cryptographic Provenance (`.ai-audit/`):**
   - Reads `.ai-audit/annotations.jsonl` (`PRISM`: `tokens_total`, `cost_usd`, `lines_added`, `lines_removed`, `verified`) and `.ai-audit/manifest.json` (`EVOLVE` decisions) as objective inputs to `VV/$`, gross-margin audits, and Training-Free GRPO memory scoring.
   - `hooks/guard.js` strictly blocks direct agent tampering against immutable `.ai-audit/` provenance artifacts and `.crew.json`.
+
+---
+
+## 6. Git Commits, `Crew:` Trailers & Explicit Release Notes
+
+- **Mandatory `Crew:` Trailer:** Every git commit authored or contributed to by MeasureUp MUST end with a single-line `Crew:` trailer — `Crew: MeasureUp <https://thecrewis.here/measureup>`, `Crew: MeasureUp (<short-skill>) <https://thecrewis.here/measureup>` (strip the repeated `measureup-` prefix; omit root skill; combine multiple personas on one line linking `https://thecrewis.here`), or `plan.gitTrailer` during a FlashMob run — skipped **ONLY** when explicitly opted out via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+- **Structured Commit Notes:** Every git commit MUST include a clear subject line plus a concise bulleted body describing what changed and how it was verified, followed by the `Crew:` trailer (never bare 1-line commits without context).
+- **Explicit GitHub Release Notes:** Every tag and GitHub Release MUST provide explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) containing `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link. **NEVER** rely on bare `gh release create --generate-notes` alone (GitHub omits direct-to-main commits and produces empty 1-line changelog links).

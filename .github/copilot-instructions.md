@@ -17,3 +17,8 @@ Follow `AGENTS.md` in the repository root for every task. Grounded Candor, the 4
 - `measureup-economics` — Branch 3: LLM/cloud COGS waterfalls, gross margin floors, `.ai-audit/` PRISM `VV/$` & `VV/1M tok`, `crew-bench` CI/CD release gates, and `DomainCraft` Zero-Noise CLI compression + `INV-DC-03` sampling.
 - `measureup-report` — canonical `[MEASUREUP-METRIC]`, `[CREW-PUSHBACK]`, and `[CREW-SYNC]` wire emitter, `.rainmaker-inbox.jsonl` escalations, and **Crew Spark (`✦`)** `.crew/sparks.yaml` alert wiring.
 - `measureup-memory` — unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect | pin | edit | forget | reset`) enforcing compartment isolation and write-authority safeguards.
+
+## Git Commits & Releases
+
+- **Commits (`Crew:` Trailer + Bulleted Body):** Every git commit MUST include a clear subject line, a concise bulleted body covering what changed and how it was verified (never bare 1-line commits), and the single-line `Crew:` trailer (`Crew: MeasureUp <https://thecrewis.here/measureup>`, `Crew: MeasureUp (<short-skill>) <https://thecrewis.here/measureup>`, or `plan.gitTrailer` during FlashMob; combine peers on one line linking `https://thecrewis.here`). Skip the trailer ONLY if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+- **Releases (Explicit Markdown Notes):** Every tag / GitHub Release MUST include explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) with `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link. **NEVER** rely on bare `gh release create --generate-notes` alone.

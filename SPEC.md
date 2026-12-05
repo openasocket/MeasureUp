@@ -24,7 +24,7 @@ MeasureUp/
 ├── README.md                                 # Product documentation, Dual Adaptive visual kit, 3 Gates, 9-harness install guide
 ├── LICENSE                                   # MIT License (Copyright (c) 2026 measureup contributors)
 ├── crew-persona.json                         # §4.5 self-describing Crew Universe persona manifest (version parity with package.json)
-├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.1.7", bin: measureup-sync)
+├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.1.8", bin: measureup-sync)
 ├── plugin.json                               # Root universal plugin manifest (NO hooks key; skills: "./skills", agents: "./agents")
 ├── gemini-extension.json                     # Gemini CLI manifest (contextFileName: "AGENTS.md")
 ├── favicon.ico                               # Multi-resolution root favicon (Delta Dana default)
@@ -268,3 +268,11 @@ MeasureUp integrates declaratively via **Crew Spark (`✦`)** in `.crew/sparks.y
 | **Cursor** | `.cursor-plugin/plugin.json`, `.cursor-plugin/marketplace.json`, `rules/measureup.mdc`, `hooks/{cursor-adapter.js,cursor-hooks.json}` | `"hooks": "./hooks/cursor-hooks.json"` (merged idempotently into `~/.cursor/hooks.json` via `scripts/cursor-sync.js`) |
 
 `scripts/install-all.js` (`npm run sync` / `measureup-sync`) syncs all 9 harnesses hermetically using `lib/fs-safe.js` (`O_NOFOLLOW`, ancestor/tree symlink rejection, atomic sibling-temp writes), `shell: false` with scrubbed child env vars, verified `RT-GATE-10` `.cmd` shim resolution (`realpathSync` containment), strict `^[a-z0-9-]+$` Grok TOML merging, safe Codex `features.multi_agent` migration (`scripts/codex-config.js`), superseded cache-version pruning, per-harness failure isolation, and §4.5 atomic drop-in registration into `$CREW_CONFIG_DIR/registry/{personas/measureup.json,presence.jsonl}`. Supported CLI flags include `--dry-run`, `--json`, `--harness` / `--harnesses`, `--pull` (opt-in; off by default) / `--no-pull`, `--mirror-skills`, `--antigravity-mode=<skills|agents>` (`--antigravity-skills` / `--antigravity-agents`), and `--sloptimize[=auto|enabled|disabled]` / `--graph-nav[=auto|enabled|disabled]`.
+
+---
+
+## 11. Git Commit Trailer & Release Notes Policy
+
+1. **Mandatory `Crew:` Git Commit Trailer:** Every git commit made by MeasureUp MUST end with the single-line `Crew:` trailer (`Crew: MeasureUp <https://thecrewis.here/measureup>`, `Crew: MeasureUp (<short-skill>) <https://thecrewis.here/measureup>`, or `plan.gitTrailer` during a FlashMob run), skipped ONLY if explicitly opted out via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+2. **Structured Commit Body:** Every git commit MUST pair its subject line with a concise bulleted body summarizing what changed and how it was verified before the `Crew:` trailer (never bare 1-line commits without context).
+3. **Explicit Written Release Notes:** Every annotated tag and GitHub Release MUST supply explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link — NEVER bare `gh release create --generate-notes`.
