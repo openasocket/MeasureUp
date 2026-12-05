@@ -891,7 +891,7 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     );
   }
 
-  // (c) .gitignore protects /rustygraphify-out/ and /.sloptimize/ (static line check + hermetic git check-ignore verification)
+  // (c) .gitignore protects /rustygraphify-out/, /.sloptimize/, .ai-audit/, and .crew/flashmob/
   const gitignoreText = readText('.gitignore').replace(/\r\n/g, '\n');
   const gitignoreLines = gitignoreText
     .split('\n')
@@ -905,6 +905,14 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     gitignoreLines.includes('/.sloptimize/'),
     '.gitignore must explicitly include /.sloptimize/'
   );
+  assert.ok(
+    gitignoreLines.includes('.ai-audit/'),
+    '.gitignore must explicitly include .ai-audit/'
+  );
+  assert.ok(
+    gitignoreLines.includes('.crew/flashmob/'),
+    '.gitignore must explicitly include .crew/flashmob/'
+  );
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-gitignore-graph-'));
   try {
@@ -914,15 +922,25 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     fs.writeFileSync(path.join(tmp, 'rustygraphify-out', 'graph.json'), '{"nodes":[]}\n', 'utf8');
     fs.mkdirSync(path.join(tmp, '.sloptimize'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.sloptimize', 'state.json'), '{}\n', 'utf8');
+    fs.mkdirSync(path.join(tmp, '.ai-audit'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.ai-audit', 'manifest.json'), '{}\n', 'utf8');
+    fs.mkdirSync(path.join(tmp, '.crew', 'flashmob', 'audit'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.crew', 'flashmob', 'audit', 'board.md'), '# board\n', 'utf8');
 
     // git check-ignore exits 0 when the paths are ignored
     execFileSync('git', ['check-ignore', '-q', 'rustygraphify-out/graph.json'], { cwd: tmp });
     execFileSync('git', ['check-ignore', '-q', '.sloptimize/state.json'], { cwd: tmp });
-    const status = execFileSync('git', ['status', '--porcelain', '--', 'rustygraphify-out', '.sloptimize'], {
-      cwd: tmp,
-      encoding: 'utf8',
-    }).trim();
-    assert.equal(status, '', 'rustygraphify-out/ and .sloptimize/ artifacts must remain ignored by git');
+    execFileSync('git', ['check-ignore', '-q', '.ai-audit/manifest.json'], { cwd: tmp });
+    execFileSync('git', ['check-ignore', '-q', '.crew/flashmob/audit/board.md'], { cwd: tmp });
+    const status = execFileSync(
+      'git',
+      ['status', '--porcelain', '--', 'rustygraphify-out', '.sloptimize', '.ai-audit', '.crew/flashmob'],
+      {
+        cwd: tmp,
+        encoding: 'utf8',
+      }
+    ).trim();
+    assert.equal(status, '', 'local tool artifacts must remain ignored by git');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

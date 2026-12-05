@@ -550,7 +550,7 @@ test('Class 7: maybePullLatest refuses non-main branch & missing origin remote; 
     const repo = path.join(tmp, 'repo');
     fs.mkdirSync(repo, { recursive: true });
     const runGit = (args) =>
-      spawnSync(gitBin, args, {
+      spawnSync(gitBin, ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], {
         cwd: repo,
         env: {
           ...process.env,
@@ -558,6 +558,15 @@ test('Class 7: maybePullLatest refuses non-main branch & missing origin remote; 
           GIT_AUTHOR_EMAIL: 'test@example.invalid',
           GIT_COMMITTER_NAME: 'Test',
           GIT_COMMITTER_EMAIL: 'test@example.invalid',
+          // Regression guard: ensure ephemeral test commits never invoke GPG/SSH signing
+          // or hang under global commit.gpgsign=true even with an unavailable signer.
+          GIT_CONFIG_COUNT: '3',
+          GIT_CONFIG_KEY_0: 'commit.gpgsign',
+          GIT_CONFIG_VALUE_0: 'true',
+          GIT_CONFIG_KEY_1: 'gpg.format',
+          GIT_CONFIG_VALUE_1: 'ssh',
+          GIT_CONFIG_KEY_2: 'gpg.ssh.program',
+          GIT_CONFIG_VALUE_2: 'nonexistent-signer-binary',
         },
         encoding: 'utf8',
       });
