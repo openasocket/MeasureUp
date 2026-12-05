@@ -35,6 +35,7 @@
     "scripts/codex-config.js",
     "scripts/cursor-sync.js",
     "scripts/install-all.js",
+    "scripts/install-tools.js",
     "skills/",
     "sparks/"
   ],
@@ -49,6 +50,8 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "sync": "node scripts/install-all.js",
-    "assets": "node scripts/build-assets.js"
+    "assets": "node scripts/build-assets.js",
+    "check:tools": "node scripts/install-tools.js --check",
+    "install:tools": "node scripts/install-tools.js"
   }
 }

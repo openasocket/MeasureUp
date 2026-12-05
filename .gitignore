@@ -16,4 +16,5 @@ coverage/
 .agents/mcp_config.json
 *.vibes-backup.json
 .crew/flashmob/
+.local/
 /CLAUDE.md
