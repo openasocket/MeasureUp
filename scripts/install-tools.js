@@ -496,6 +496,18 @@ function normalizePlatform(rawPlatform) {
 
 function selectTargetTools({ tools = [], categories = [] } = {}) {
   const allIds = Object.keys(TOOL_CATALOG);
+  const wantedCats = new Set();
+  let wantsAllCategories = false;
+  for (const cat of categories) {
+    if (!VALID_CATEGORIES.has(cat)) {
+      throw new Error(`Unknown category "${cat}". Valid categories: core, python-stats, all`);
+    }
+    if (cat === 'all') {
+      wantsAllCategories = true;
+    } else {
+      wantedCats.add(cat);
+    }
+  }
   if (tools.length > 0) {
     const unknown = tools.filter((id) => !TOOL_CATALOG[id]);
     if (unknown.length > 0) {
@@ -503,18 +515,8 @@ function selectTargetTools({ tools = [], categories = [] } = {}) {
     }
     return [...new Set(tools)];
   }
-  if (categories.length === 0) {
+  if (categories.length === 0 || wantsAllCategories) {
     return allIds;
-  }
-  const wantedCats = new Set();
-  for (const cat of categories) {
-    if (!VALID_CATEGORIES.has(cat)) {
-      throw new Error(`Unknown category "${cat}". Valid categories: core, python-stats, all`);
-    }
-    if (cat === 'all') {
-      return allIds;
-    }
-    wantedCats.add(cat);
   }
   return allIds.filter((id) => wantedCats.has(TOOL_CATALOG[id].category));
 }

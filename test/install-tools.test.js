@@ -425,7 +425,7 @@ test('static source audit: zero shell:true, zero curl|sh / wget|sh patterns, zer
   }
 
   // Zero hardcoded local home paths
-  const localPathRe = new RegExp('/Us' + 'ers/|/ho' + 'me/', 'i');
+  const localPathRe = new RegExp('/Us' + 'ers/|/ho' + 'me/|[a-z]:[\\\\/]Us' + 'ers[\\\\/]', 'i');
   assert.equal(localPathRe.test(src), false, 'scripts/install-tools.js must not contain hardcoded local home paths');
 
   // formatCompactJsonOutput caps even oversized reports to <= 8192 bytes and emits valid JSON
@@ -522,6 +522,11 @@ test('fail-closed CLI validation: unknown --category, unknown --tools, unknown f
   assert.throws(() => installTools.parseCliArgs(['--tools']), /Missing value for --tools/);
   assert.throws(() => installTools.parseCliArgs(['--platform']), /Missing value for --platform/);
   assert.throws(() => installTools.selectTargetTools({ categories: ['bogus'] }), /Unknown category/);
+  assert.throws(() => installTools.selectTargetTools({ categories: ['all', 'bogus'] }), /Unknown category/);
+  assert.throws(
+    () => installTools.selectTargetTools({ tools: ['duckdb'], categories: ['bogus'] }),
+    /Unknown category/
+  );
   assert.throws(() => installTools.selectTargetTools({ tools: ['not-a-tool'] }), /Unknown tool ID/);
   assert.throws(() => installTools.normalizePlatform('solaris'), /Unsupported platform/);
 
@@ -533,6 +538,8 @@ test('fail-closed CLI validation: unknown --category, unknown --tools, unknown f
     const invalidCases = [
       { args: ['--category', 'bogus'], stderrRe: /Unknown category/ },
       { args: ['--category=core,nonexistent'], stderrRe: /Unknown category/ },
+      { args: ['--category', 'all,bogus'], stderrRe: /Unknown category/ },
+      { args: ['--tools', 'duckdb', '--category', 'bogus'], stderrRe: /Unknown category/ },
       { args: ['--tools', 'bogus-tool'], stderrRe: /Unknown tool ID/ },
       { args: ['--tools=duckdb,evil'], stderrRe: /Unknown tool ID/ },
       { args: ['--definitely-unknown-flag'], stderrRe: /Unknown option/ },

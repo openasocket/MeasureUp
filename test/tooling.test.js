@@ -15,6 +15,7 @@ const ROOT = path.resolve(__dirname, '..');
 const INSTALL_SCRIPT = path.join(ROOT, 'scripts', 'install-all.js');
 const TOOLING_MODULE_PATH = path.join(ROOT, 'hooks', 'tooling.js');
 const SESSION_START_SCRIPT = path.join(ROOT, 'hooks', 'session-start.js');
+const SUBAGENT_START_SCRIPT = path.join(ROOT, 'hooks', 'subagent-start.js');
 const PROMPT_SCRIPT = path.join(ROOT, 'hooks', 'prompt.js');
 
 function makeTempDir(prefix) {
@@ -399,7 +400,7 @@ test('clean opt-out: persisted disabled modes and ST_DISABLED=1 suppress st pref
 // ---------------------------------------------------------------------------
 
 test('zero hardcoded local home paths across tooling installer, hooks, docs, skills & tests', () => {
-  const localPathRe = new RegExp('/Us' + 'ers/|/ho' + 'me/', 'i');
+  const localPathRe = new RegExp('/Us' + 'ers/|/ho' + 'me/|[a-z]:[\\\\/]Us' + 'ers[\\\\/]', 'i');
   const filesToCheck = [
     'AGENTS.md',
     'lib/fs-safe.js',
@@ -621,6 +622,24 @@ test('standby zero-byte guarantee: session-start.js and prompt.js emit 0 bytes i
       Buffer.byteLength(promptRes.stdout, 'utf8'),
       0,
       `prompt.js must emit 0 bytes in standby mode, emitted: ${promptRes.stdout}`
+    );
+
+    const subagentRes = spawnSync(process.execPath, [SUBAGENT_START_SCRIPT], {
+      cwd: ROOT,
+      input: JSON.stringify({
+        session_id: sid,
+        cwd: graphRepo,
+        agent_type: 'general-purpose',
+      }),
+      env: standbyEnv,
+      encoding: 'utf8',
+      shell: false,
+    });
+    assert.equal(subagentRes.status, 0, subagentRes.stderr);
+    assert.equal(
+      Buffer.byteLength(subagentRes.stdout, 'utf8'),
+      0,
+      `subagent-start.js must emit 0 bytes in standby mode, emitted: ${subagentRes.stdout}`
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
