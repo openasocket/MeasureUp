@@ -18,6 +18,8 @@ Auto-detects installed harnesses on your machine, syncs the current MeasureUp re
 node scripts/install-all.js
 # or:
 npm run sync
+# or (via package.json bin alias):
+measureup-sync
 ```
 
 ### Installer CLI Flags
@@ -29,12 +31,12 @@ npm run sync
 | `--pull` | Opt-in fast-forward update (`git pull --ff-only`) before syncing; runs only on a clean `main` branch with an `origin` remote. |
 | `--no-pull` | Explicitly skip `git pull` and remote harness CLI pull/install commands, syncing the local checkout only. |
 | `--harness <id[,id...]>` | Limit sync to specific harness(es). Accepts comma-separated IDs and/or repeated flags (alias: `--harnesses`). Valid IDs: `claude`, `codex`, `copilot`, `grok`, `antigravity`, `gemini`, `pi`, `opencode`, `cursor`. Unselected harnesses are left completely untouched; invalid or empty values fail closed with exit code `1`. |
-| `--mirror-skills` | Opt back in to mirroring standalone skill copies under `~/.<harness>/skills/measureup*`. By default, plugin-native harnesses **prune** duplicate standalone `measureup*` skill folders so slash commands and skills are not listed twice. |
-| `--antigravity-mode=<skills\|agents>` | Set Antigravity billing posture (`skills` = default `1x` quota mode; `agents` = reversible `4x` custom-agent rollback). Overrides `CREW_ANTIGRAVITY_MODE`. |
+| `--mirror-skills` | Opt back in to mirroring standalone skill copies under `~/.<harness>/skills/measureup*` on the 5 plugin-native harnesses (`claude`, `codex`, `grok`, `antigravity`, `cursor`). By default, those harnesses **prune** duplicate standalone `measureup*` skill folders so slash commands and skills are not listed twice. |
+| `--antigravity-mode=<skills\|agents>` | Set Antigravity billing posture (`skills` = default `1x` quota mode; `agents` = reversible `4x` custom-agent rollback). Requires `=` syntax and accepts aliases (`skills`/`skill`/`1x`/`off`/`disabled`/`false`/`0` or `agents`/`agent`/`custom`/`4x`/`on`/`enabled`/`true`/`1`). Overrides `CREW_ANTIGRAVITY_MODE`. |
 | `--antigravity-skills` | Shorthand for `--antigravity-mode=skills` (default `1x` quota mode). Moves installed `agents/` to `agents.disabled/`, updates installed `plugin.json` / `.cursor-plugin/plugin.json` so no dangling `"agents"` entry remains, and writes a fenced rule block in `~/.gemini/GEMINI.md`. |
 | `--antigravity-agents` | Shorthand for `--antigravity-mode=agents` (reversible `4x` rollback). Restores `agents.disabled/` back to `agents/`, restores manifest `"agents"` references, and removes the fenced rule block from `~/.gemini/GEMINI.md`. |
-| `--sloptimize[=auto\|enabled\|disabled]` / `--no-sloptimize` | Persist SlopTimize (`st`) token-savings policy to `~/.config/measureup/config.json`. |
-| `--graph-nav[=auto\|enabled\|disabled]` / `--no-graph-nav` | Persist RustyGraphify graph-navigation policy to `~/.config/measureup/config.json`. |
+| `--sloptimize[=auto\|enabled\|disabled]` / `--no-sloptimize` | Persist SlopTimize (`st`) token-savings policy to `$XDG_CONFIG_HOME/measureup/config.json` (default `~/.config/measureup/config.json`). |
+| `--graph-nav[=auto\|enabled\|disabled]` / `--no-graph-nav` | Persist RustyGraphify graph-navigation policy to `$XDG_CONFIG_HOME/measureup/config.json` (default `~/.config/measureup/config.json`). |
 | `-h`, `--help` | Print installer usage and exit. |
 
 Examples:
@@ -58,7 +60,7 @@ node scripts/install-all.js --mirror-skills
 
 ### Default Standalone-Skill Pruning vs. `--mirror-skills`
 
-Plugin-native harnesses load MeasureUp's 6 skills directly from the installed plugin directory (`skills/measureup*`). Keeping separate copies in `~/.<harness>/skills/measureup*` causes duplicate slash commands and cluttered skill pickers. By default, `scripts/install-all.js` prunes stale standalone `measureup*` skill directories on plugin-native harnesses while leaving sibling personas untouched. Pass `--mirror-skills` if your workflow explicitly depends on standalone skill mirrors.
+Plugin-native harnesses load MeasureUp's 6 skills directly from the installed plugin directory (`skills/measureup*`). Keeping separate copies in standalone skill directories causes duplicate slash commands and cluttered skill pickers. By default, `scripts/install-all.js` prunes stale standalone `measureup*` skill directories across the **5 plugin-native harnesses** — `claude` (`~/.claude/skills/`), `codex` (`~/.codex/skills/`), `grok` (`~/.grok/skills/`), `antigravity` (`~/.gemini/skills/`), and `cursor` (`~/.cursor/skills/`) — while leaving sibling personas untouched. Pass `--mirror-skills` if your workflow explicitly depends on standalone skill mirrors.
 
 ### Antigravity `1x` Skills Mode vs. `4x` Agents Mode
 
@@ -76,13 +78,13 @@ To roll back to native custom plugin agents (`4x`), run `node scripts/install-al
 | :-: | :--- | :--- | :--- |
 | 1 | **Claude Code** (`claude`) | `~/.claude/plugins/`, `~/.claude/settings.json` | `.claude-plugin/plugin.json`, `hooks/claude-hooks.json` |
 | 2 | **OpenAI Codex** (`codex`) | `~/.codex/plugins/`, `~/.codex/config.toml` | `.codex-plugin/plugin.json`, `skills/*/agents/openai.yaml` |
-| 3 | **GitHub Copilot CLI** (`copilot`) | `~/.copilot/installed-plugins/` (and `~/.copilot/plugins/measureup/`) | `.github/plugin/plugin.json`, `.github/copilot-instructions.md` |
+| 3 | **GitHub Copilot CLI** (`copilot`) | `~/.copilot/installed-plugins/` (CLI-managed) + `~/.copilot/plugins/measureup/` (local sync) | `.github/plugin/plugin.json`, `.github/copilot-instructions.md` |
 | 4 | **Grok CLI** (`grok`) | `~/.grok/installed-plugins/`, `~/.grok/config.toml` (`[plugins].enabled`) | `.grok-plugin/marketplace.json` |
 | 5 | **Antigravity CLI** (`antigravity`) | `~/.gemini/config/plugins/measureup/`, `~/.gemini/GEMINI.md` | `plugin.json` (`1x` skills mode default) |
 | 6 | **Gemini CLI** (`gemini`) | `~/.gemini/extensions/measureup/` | `gemini-extension.json` (`contextFileName: "AGENTS.md"`) |
-| 7 | **Pi / Oh My Pi** (`pi`) | `~/.pi/agent/extensions/measureup/` | `package.json` (`"pi"` entry), `pi-extension/index.js` |
-| 8 | **OpenCode / Kilo Code** (`opencode`) | `~/.config/opencode/plugins/measureup.mjs` | `.opencode/plugins/measureup.mjs` |
-| 9 | **Cursor** (`cursor`) | `~/.cursor/plugins/measureup/`, `~/.cursor/rules/measureup.mdc`, `~/.cursor/hooks.json` | `.cursor-plugin/plugin.json`, `rules/measureup.mdc`, `hooks/cursor-adapter.js` |
+| 7 | **Pi / Oh My Pi** (`pi`) | `~/.pi/agent/extensions/measureup/`, `~/.omp/agent/extensions/measureup/` | `package.json` (`"pi"` entry), `pi-extension/index.js` |
+| 8 | **OpenCode / Kilo Code** (`opencode`) | `~/.config/opencode/measureup/` + `~/.config/opencode/plugins/measureup.mjs` (ESM re-export shim) | `.opencode/plugins/measureup.mjs` |
+| 9 | **Cursor** (`cursor`) | `~/.cursor/plugins/measureup/`, `~/.cursor/rules/measureup.mdc`, `~/.cursor/agents/`, `~/.cursor/hooks.json` | `.cursor-plugin/plugin.json`, `rules/measureup.mdc`, `hooks/cursor-adapter.js` |
 | 10 | **Crew Registry** | `$CREW_CONFIG_DIR/registry/personas/measureup.json`, `$CREW_CONFIG_DIR/registry/presence.jsonl` | `crew-persona.json` (`installerTargets` stripped for Rust `deny_unknown_fields`; `<4096B` LF-only JSONL presence log) |
 
 ## Per-Harness Install Notes
@@ -105,7 +107,7 @@ codex plugin add measureup@measureup
 # or: node scripts/install-all.js --harness codex
 ```
 
-Syncs [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json) and all 6 skills (`skills/*/agents/openai.yaml`) into `~/.codex/plugins/` and updates `~/.codex/config.toml` (`[marketplaces.measureup]` and `[plugins."measureup@measureup"]`) while preserving sibling entries.
+Syncs [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json) and all 6 skills (`skills/*/agents/openai.yaml`) into `~/.codex/plugins/` and updates `~/.codex/config.toml` (`[marketplaces.measureup]` and `[plugins."measureup@measureup"]`) while preserving sibling entries. Also runs safe legacy `features.multi_agent` migration via Codex `app-server` ([`scripts/codex-config.js`](scripts/codex-config.js)) when needed.
 
 ### 3. GitHub Copilot CLI
 
@@ -115,7 +117,7 @@ copilot plugin install measureup@measureup
 # or: node scripts/install-all.js --harness copilot
 ```
 
-Loads [`.github/plugin/plugin.json`](.github/plugin/plugin.json) under `~/.copilot/installed-plugins` (and local plugin sync), registering all 6 skills alongside [`AGENTS.md`](AGENTS.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md).
+Loads [`.github/plugin/plugin.json`](.github/plugin/plugin.json) via Copilot CLI-managed `~/.copilot/installed-plugins/` plus local sync into `~/.copilot/plugins/measureup/`, registering all 6 skills alongside [`AGENTS.md`](AGENTS.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md).
 
 ### 4. Grok CLI
 
@@ -151,7 +153,7 @@ pi install .
 # or: node scripts/install-all.js --harness pi
 ```
 
-Installs [`pi-extension/index.js`](pi-extension/index.js) via the `"pi"` entry in [`package.json`](package.json) into `~/.pi/agent/extensions/measureup/`, registering MeasureUp commands and live turn context.
+Installs [`pi-extension/index.js`](pi-extension/index.js) via the `"pi"` entry in [`package.json`](package.json) into `~/.pi/agent/extensions/measureup/` (and `~/.omp/agent/extensions/measureup/` when Oh My Pi is present), registering MeasureUp commands and live turn context.
 
 ### 8. OpenCode & Kilo Code
 
@@ -159,7 +161,7 @@ Installs [`pi-extension/index.js`](pi-extension/index.js) via the `"pi"` entry i
 node scripts/install-all.js --harness opencode
 ```
 
-Syncs [`.opencode/plugins/measureup.mjs`](.opencode/plugins/measureup.mjs) to `~/.config/opencode/plugins/measureup.mjs` so OpenCode and Kilo Code inject the active ruleset and register all 6 skills.
+Copies the filtered MeasureUp bundle into `~/.config/opencode/measureup/` and atomically writes an ESM re-export shim (`export * from '../measureup/.opencode/plugins/measureup.mjs'`) as a regular file (not a symlink) at `~/.config/opencode/plugins/measureup.mjs`, so OpenCode and Kilo Code inject the active ruleset and register all 6 skills.
 
 ### 9. Cursor
 
@@ -167,7 +169,7 @@ Syncs [`.opencode/plugins/measureup.mjs`](.opencode/plugins/measureup.mjs) to `~
 node scripts/install-all.js --harness cursor
 ```
 
-Syncs [`.cursor-plugin/plugin.json`](.cursor-plugin/plugin.json) into `~/.cursor/plugins/measureup/`, installs the lazy MDC rule [`rules/measureup.mdc`](rules/measureup.mdc) into `~/.cursor/rules/measureup.mdc`, syncs skills/agents, and idempotently merges `sessionStart`, `subagentStart`, `beforeSubmitPrompt`, and `preToolUse` entries into `~/.cursor/hooks.json` via `hooks/cursor-adapter.js` without touching sibling personas or user hooks.
+Copies the MeasureUp plugin bundle (including `skills/` and `lib/fs-safe.js`) into `~/.cursor/plugins/measureup/`, installs the lazy MDC rule [`rules/measureup.mdc`](rules/measureup.mdc) into `~/.cursor/rules/measureup.mdc`, copies subagents into `~/.cursor/agents/`, idempotently merges `sessionStart`, `subagentStart`, `beforeSubmitPrompt`, and `preToolUse` entries into `~/.cursor/hooks.json` via `hooks/cursor-adapter.js` without touching sibling personas or user hooks, and prunes stale standalone `~/.cursor/skills/measureup*` copies by default unless `--mirror-skills` is passed.
 
 ### 10. Crew Registry Drop-In Presence
 
@@ -193,15 +195,23 @@ In standalone sessions, MeasureUp starts in **silent standby** (zero context byt
 | `MEASUREUP_GATEKEEPER` | `0` | Set to `1` to enforce `paranoid`-level experiment power, SRM, and margin-floor blocks even at `full`. |
 | `MEASUREUP_SUBAGENTS` | `1` | Set to `0` to disable forwarding MeasureUp rules and bounded memory to spawned subagents. |
 | `MEASUREUP_ROLE` | unset | Set to `worker` for read-only worker subagents that are blocked from mutating `.measureup.json`. |
+| `MEASUREUP_ALLOW_PEER_WRITE` | unset | Set to `1` only for trusted multi-agent orchestrators permitted to bypass sibling Crew store write blocks. |
+| `MEASUREUP_CONTEXT_CHARS` | `3000` | Maximum character ceiling (`>= 256`, `<= ~800` tokens default) for compact `.measureup.json` store digest injection. |
 | `MEASUREUP_STATE_DIR` | OS temp per-UID dir | Override per-session state directory for hooks. |
 | `CREW_CONFIG_DIR` | `~/.config/crew` | Unified Crew root for `registry/`, 3-tier `memory/`, and compliance `enclaves/`. |
+| `CREW_HARNESS` | auto-detected | Explicit runtime harness identifier override (`claude`, `codex`, `copilot`, `grok`, `antigravity`, `gemini`, `pi`, `opencode`, `cursor`, `crew`). |
+| `CREW_SESSION_STATE_DIR` | `$CREW_CONFIG_DIR/session-state` or OS temp | Override shared Crew standby/activation session-state directory. |
 | `CREW_ANTIGRAVITY_MODE` | `skills` | Antigravity quota mode (`skills` = `1x` default, `agents` = `4x` custom plugin agents). |
 | `CREW_ACTIVE_PERSONA` / `CREW_SOLO_PERSONA` | unset | Activate only the named persona when launched via Crew Studio or an orchestrator. |
 | `CREW_ENABLED` / `CREW_EAGER_LOAD` | `0` | Set `CREW_ENABLED=1` for relevance-gated Crew mode on startup, or `CREW_EAGER_LOAD=1` for upfront loading. |
 | `CREW_SLOPTIMIZE_MODE` | `auto` | Tri-state SlopTimize (`st`) policy (`auto`, `enabled`, `disabled`). |
+| `CREW_SLOPTIMIZE_PROMPT` | unset | Path to lazy-loaded `sloptimize.md` prompt instructions when SlopTimize is active. |
 | `CREW_GRAPH_NAVIGATION_MODE` | `auto` | Tri-state RustyGraphify graph-navigation policy (`auto`, `enabled`, `disabled`). |
+| `CREW_GRAPH_NAVIGATION_PROMPT` | unset | Path to lazy-loaded `graph-navigation.md` prompt instructions when Graph Navigation is active. |
 | `ST_DISABLED` | unset | Set to `1` to disable SlopTimize (`st`) command prefixing cleanly. |
+| `SLOP_SERVER_URL` | unset | Optional SlopTimize server endpoint checked when resolving remote graph/tooling availability. |
 | `CREW_GIT_TRAILERS` | `1` | Set to `0` to omit the single-line `Crew:` git commit trailer. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Override Claude Code configuration root. |
+| `CODEX_HOME` | `~/.codex` | Override OpenAI Codex configuration root (`plugins/`, `skills/`, `config.toml`). |
 | `CURSOR_CONFIG_DIR` | `~/.cursor` | Override Cursor configuration root. |
-| `XDG_CONFIG_HOME` | `~/.config` | Base directory for `~/.config/measureup/config.json`. |
+| `XDG_CONFIG_HOME` | `~/.config` | Base directory for `$XDG_CONFIG_HOME/measureup/config.json` (default `~/.config/measureup/config.json`). |

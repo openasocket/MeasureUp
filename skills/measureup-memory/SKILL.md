@@ -46,7 +46,7 @@ Every line appended to `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`,
    - Workspaces tagged `regulated:cmmc`, `regulated:finsec`, or `regulated:hipaa` read and write **exclusively** inside `$CREW_CONFIG_DIR/enclaves/<enclave-id>/`.
    - Any attempt to export, sync via `[CREW-SYNC]`, merge GRPO signals, or read regulated memories into `commercial`, `global`, or another enclave fails closed (`COMPARTMENT_WALL_BLOCKED`).
 2. **Anti-Memory-Poisoning Gate (`Memory Write Authority`):**
-   - Any payload originating from or containing `<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`, `untrusted_data="true"`, or `trustTier: "untrusted"` is **hard-blocked** (`MEMORY_POISONING_BLOCKED`) from directly mutating `preferences` or `learned-skills`.
+   - Any payload originating from or containing `<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`, `untrusted_data="true"`, or `trustTier: "untrusted"` is **hard-blocked** (`MEMORY_POISONING_BLOCKED`) from directly mutating `preferences`, `learned-skills`, or `grpo-signals.jsonl` (enforced in PreToolUse by `hooks/guard.js`).
    - Untrusted external payloads may only create quarantined observations or sanitized `< 4096B` LF-only proposals in `.rainmaker-inbox.jsonl` awaiting verified promotion.
 3. **Deviation-Driven Turn Injection & Store Digest Caps:**
    - **Compact Store Digest (`.measureup.json`):** strictly **`<= 800` tokens** — never dump raw `.json` files into prompts.

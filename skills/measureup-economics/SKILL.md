@@ -26,7 +26,7 @@ Never evaluate an AI feature, agent pipeline, or pricing tier on raw list-price 
    - `totalCogs = llmCogsPerUnitUsd + cloudCogsPerUnitUsd`
    - `grossMarginUsd = revenuePerUnitUsd - totalCogs`
    - `grossMarginPct = (grossMarginUsd / revenuePerUnitUsd) * 100`
-   - `marginPositive = grossMarginPct >= marginFloorPct` (default floor in `.measureup.json`, e.g. `70.0%`).
+   - `marginPositive = (grossMarginUsd > 0) && (grossMarginPct >= marginFloorPct)` (default floor in `.measureup.json`, e.g. `70.0%`; fails closed when `revenuePerUnitUsd === 0` even if `marginFloorPct === 0`).
    - Flag any workflow with uncached prompt churn, runaway retry loops, or `grossMarginPct < marginFloorPct` as a **margin bleed**.
 
 ### 1.1 Local Control-Plane Token Savings, Cross-Family Defect Catch Rate & `INV-LLM-07` Churn
@@ -72,15 +72,15 @@ When auditing or instrumenting any `DomainCraft` CLI analyzer or `ToolBroker` in
 2. **`--since <checkpoint>` Delta Mode:** Emits only new or changed findings since the last verified checkpoint.
 3. **`$0.00/token` Push-Down:** Parsing, log scanning, aggregations, SRM checks, and rule filtering run deterministically in local compiled/CLI code instead of LLM context windows.
 4. **`Crew Spark (✦)` Zero-Token Pre-Filter Gate:** Scheduled and event sweeps run deterministic local checks first (`.crew/sparks.yaml`, `crew spark`, optional `.maestro/cue.yaml` read-fallback compat) and wake an LLM agent **only** when a threshold or anomaly fires.
-5. **`max_stdout_tokens` Enforcement:** Strict per-tier stdout ceilings (`256`, `512`, or `1024` tokens) enforced so noisy tools cannot flood context windows.
+5. **`maxStdoutTokens` Enforcement:** Strict per-tier stdout ceilings (`256`, `512`, or `1024` tokens) enforced so noisy tools cannot flood context windows.
 6. **Compression Telemetry, Drill-Down Ceiling & `INV-DC-03` Stratified Deep-Audit Sampling:**
-   - Measure `raw_bytes_analyzed -> tokens_emitted` and `compressionPct = (1 - (tokensEmitted * 4) / rawBytesAnalyzed) * 100`.
+   - Measure `rawBytesAnalyzed -> tokensEmitted` (`.measureup.json` `domainCraftCompression[]` fields, alongside `maxStdoutTokens`) and `compressionPct = (1 - (tokensEmitted * 4) / rawBytesAnalyzed) * 100`.
    - Track `--detail` drill-down rate (`drilldownRatePct = detailDrilldowns / invocations * 100`). **Flag `drilldownRatePct > 40%` as `overCompressed: true`** — agents are forced to re-fetch raw data because the digest hid essential signal.
-   - Enforce **`INV-DC-03` Stratified Deep-Audit Sampling**: verify **`1–3%`** stratified random deep-audit sampling of passing outputs **plus** targeted deep inspection of **`0.60–0.85` confidence boundary cases** so aggressive compression never silently drops true positives.
+   - Enforce **`INV-DC-03` Stratified Deep-Audit Sampling**: target **`1–3%`** stratified random deep-audit sampling of passing outputs (enforced by Spark template) **plus** targeted deep inspection of **`0.60–0.85` confidence boundary cases** so aggressive compression never silently drops true positives; `hooks/ledger.js` (`evaluateCompression`) hard-enforces the `>= 1.0%` floor when `invocations >= 100` (or `>= 1` sample when `0 < invocations < 100`).
 
 ## 5. Executive Pushback, `.measureup.json` Persistence & Output Format
 
-Whenever a pricing tier, AI workflow, `crew-bench` candidate, or `DomainCraft` tool violates its gross margin floor, hits a negative-margin retry loop, breaches `INV-LLM-07` (`> 3` builder↔reviewer rounds or runaway watchdog re-slices), breaches any of the 5 `crew-bench` CI/CD gates, exceeds `max_stdout_tokens`, crosses `> 40%` drill-down, or omits `INV-DC-03` audit sampling:
+Whenever a pricing tier, AI workflow, `crew-bench` candidate, or `DomainCraft` tool violates its gross margin floor, hits a negative-margin retry loop, breaches `INV-LLM-07` (`> 3` builder↔reviewer rounds or runaway watchdog re-slices), breaches any of the 5 `crew-bench` CI/CD gates, exceeds `maxStdoutTokens`, crosses `> 40%` drill-down, or omits `INV-DC-03` audit sampling:
 
 1. **Emit `[CREW-PUSHBACK id=... from=measureup severity=critical]`:**
    ```text
@@ -91,7 +91,7 @@ Whenever a pricing tier, AI workflow, `crew-bench` candidate, or `DomainCraft` t
    Impact Delta: Restores <delta> gross margin points ($<savings>/unit), cuts rework churn, and keeps Tier 1 overhead <= 1.40x.
    Options:
    1. (Recommended) Approve Crew's Call — Remediate COGS/gate breach and re-run verification before rollout.
-   2. Executive Override — Ship below margin floor with explicit accepted-risk record in .measureup.json (never marked margin-approved or gateStatus=PASS).
+   2. Executive Override — Ship below margin floor with explicit accepted-risk record in .measureup.json (never marked marginStatus="approved" or gateStatus=PASS).
    ```
 2. **Persist verified baselines** to `.measureup.json` (`unitEconomics` including `localControlPlaneTokens`, `estimatedHarnessTokensSaved`, `crossFamilyDefectCatchRate`, `watchdogReslices`, `reviewLoopRoundsMedian`, `reviewLoopRoundsMax`, `reviewLoopEscalations`; `crewBench`; `domainCraftCompression[]`; `vanityMetricsCut[]`) — strictly censored, zero secrets/URLs/PII/local paths.
 3. Append out-of-scope margin leaks, `INV-LLM-07` churn spikes, or `crew-bench` regressions as sanitized `< 4096B` LF-only records to `.rainmaker-inbox.jsonl`.

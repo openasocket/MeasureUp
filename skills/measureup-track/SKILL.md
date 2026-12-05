@@ -57,7 +57,7 @@ Any detected raw secret, email/PII, SSN, PCI PAN, `CUI//`, `PHI:`, or `ITAR` fie
    ```
 2. **Append a sanitized `P0` `Safe`-gate finding to `.rainmaker-inbox.jsonl`:**
    - Strictly **`< 4096` UTF-8 bytes**, **LF-only (`\n`, zero `\r`)**, and **completely redacted** (never echo the raw leaked secret, email, PAN, or local path into `.rainmaker-inbox.jsonl` or `.measureup.json`!).
-   - Include `{ "id", "from": "measureup", "gate": "Safe", "priority": "P0-MUST-FIX", "kind": "telemetry-pii-leak", "summary", "targetModule", "createdAtIso" }`.
+   - Include `{ "id", "timestampIso", "from": "measureup", "persona", "kind": "telemetry-pii-leak", "gate": "Safe", "priority": "P0-MUST-FIX", "boundary", "summary", "recommendedCall", "isSafeGateFailure": true, "status": "pending" }` (plus optional `"details"` when helpful).
 3. **Respect the Hard Compliance Compartment Wall:** If the workspace is tagged `regulated:cmmc`, `regulated:finsec`, or `regulated:hipaa`, never store or mirror telemetry findings into commercial memory under `$CREW_CONFIG_DIR/memory/`; keep all memory entries inside `$CREW_CONFIG_DIR/enclaves/<enclave-id>/`.
 
 ## 5. Updating `.measureup.json` (`events[]`) & Output Format
