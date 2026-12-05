@@ -9,10 +9,13 @@ const { spawnSync } = require('node:child_process');
 
 const installer = require('../scripts/install-all');
 const lib = require('../hooks/lib');
+const tooling = require('../hooks/tooling');
 
 const ROOT = path.resolve(__dirname, '..');
 const INSTALL_SCRIPT = path.join(ROOT, 'scripts', 'install-all.js');
+const TOOLING_MODULE_PATH = path.join(ROOT, 'hooks', 'tooling.js');
 const SESSION_START_SCRIPT = path.join(ROOT, 'hooks', 'session-start.js');
+const PROMPT_SCRIPT = path.join(ROOT, 'hooks', 'prompt.js');
 
 function makeTempDir(prefix) {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -401,9 +404,11 @@ test('zero hardcoded local home paths across tooling installer, hooks, docs, ski
     'AGENTS.md',
     'lib/fs-safe.js',
     'scripts/install-all.js',
+    'scripts/install-tools.js',
     'scripts/antigravity-mode.js',
     'scripts/cursor-sync.js',
     'scripts/codex-config.js',
+    'hooks/tooling.js',
     'hooks/lib.js',
     'hooks/session-start.js',
     'hooks/subagent-start.js',
@@ -411,6 +416,7 @@ test('zero hardcoded local home paths across tooling installer, hooks, docs, ski
     'skills/measureup/SKILL.md',
     'skills/measureup-track/SKILL.md',
     'test/hardening.test.js',
+    'test/install-tools.test.js',
     'test/tooling.test.js',
     'test/portable.test.js',
   ];
@@ -421,5 +427,202 @@ test('zero hardcoded local home paths across tooling installer, hooks, docs, ski
       false,
       `Hardcoded local home path detected in ${rel}`
     );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// (f) hooks/tooling.js Crew parity module exports, formatShellCommand & lazyLoadToolingPrompt
+// ---------------------------------------------------------------------------
+
+test('hooks/tooling.js parity: module exists, exports full parity API, formats shell commands, and lazy-loads prompts safely', () => {
+  assert.equal(fs.existsSync(TOOLING_MODULE_PATH), true, 'hooks/tooling.js MUST exist');
+
+  // Verify required Crew parity exports on hooks/tooling.js
+  assert.ok(tooling.VALID_TOOLING_MODES instanceof Set);
+  for (const fnName of [
+    'normalizeToolingMode',
+    'tryNormalizeToolingMode',
+    'validatePromptFilePath',
+    'findExecutableOnPath',
+    'readPersistedToolingConfig',
+    'readCrewRegistryTooling',
+    'isStDisabledEnv',
+    'resolveToolingState',
+    'formatToolingDirective',
+    'formatShellCommand',
+    'lazyLoadToolingPrompt',
+  ]) {
+    assert.equal(
+      typeof tooling[fnName],
+      'function',
+      `hooks/tooling.js MUST export function ${fnName}`
+    );
+  }
+
+  // Backward-compatible hooks/lib.js re-exports point directly to hooks/tooling.js
+  assert.strictEqual(lib.VALID_TOOLING_MODES, tooling.VALID_TOOLING_MODES);
+  assert.strictEqual(lib.normalizeToolingMode, tooling.normalizeToolingMode);
+  assert.strictEqual(lib.findExecutableOnPath, tooling.findExecutableOnPath);
+  assert.strictEqual(lib.readCrewRegistryTooling, tooling.readCrewRegistryTooling);
+  assert.strictEqual(lib.resolveToolingState, tooling.resolveToolingState);
+  assert.strictEqual(lib.formatToolingDirective, tooling.formatToolingDirective);
+
+  // formatShellCommand: inactive leaves command untouched; active prefixes st once; rejects control chars
+  assert.equal(tooling.formatShellCommand('git status', { sloptimizeActive: false }), 'git status');
+  assert.equal(tooling.formatShellCommand('git status', null), 'git status');
+  assert.equal(tooling.formatShellCommand('git status', { sloptimizeActive: true }), 'st git status');
+  assert.equal(
+    tooling.formatShellCommand('npm test', { sloptimize: { active: true } }),
+    'st npm test'
+  );
+  assert.equal(tooling.formatShellCommand('st git status', { sloptimizeActive: true }), 'st git status');
+  assert.equal(
+    tooling.formatShellCommand('ST_DISABLED=1 git status', { sloptimizeActive: true }),
+    'ST_DISABLED=1 git status'
+  );
+  assert.equal(tooling.formatShellCommand('   ', { sloptimizeActive: true }), '');
+  assert.equal(tooling.formatShellCommand('git status\nwhoami', { sloptimizeActive: true }), '');
+  assert.equal(tooling.formatShellCommand('git status\0', { sloptimizeActive: true }), '');
+
+  // lazyLoadToolingPrompt: active loads bounded prompt content; inactive / unknown / symlink fails closed
+  const tmp = makeTempDir('mu-tooling-parity-');
+  try {
+    const binDir = path.join(tmp, 'bin');
+    makeFakeExecutable(binDir, 'st');
+    makeFakeExecutable(binDir, 'rustygraphify');
+
+    const promptDir = path.join(tmp, 'prompts');
+    fs.mkdirSync(promptDir, { recursive: true });
+    const slopPrompt = path.join(promptDir, 'sloptimize.md');
+    const graphPrompt = path.join(promptDir, 'graph-navigation.md');
+    fs.writeFileSync(slopPrompt, '# SlopTimize Lazy Prompt\n', 'utf8');
+    fs.writeFileSync(graphPrompt, '# Graph Navigation Lazy Prompt\n', 'utf8');
+
+    const graphRepo = path.join(tmp, 'repo');
+    fs.mkdirSync(path.join(graphRepo, 'rustygraphify-out'), { recursive: true });
+    fs.writeFileSync(path.join(graphRepo, 'rustygraphify-out', 'graph.json'), '{"nodes":[]}\n', 'utf8');
+
+    const activeEnv = makeIsolatedEnv(tmp, {
+      PATH: binDir,
+      CREW_SLOPTIMIZE_PROMPT: slopPrompt,
+      CREW_GRAPH_NAVIGATION_PROMPT: graphPrompt,
+    });
+
+    const loadedSt = tooling.lazyLoadToolingPrompt('sloptimize', graphRepo, activeEnv);
+    assert.equal(loadedSt.loaded, true);
+    assert.equal(loadedSt.active, true);
+    assert.equal(loadedSt.reason, 'loaded');
+    assert.equal(loadedSt.path, slopPrompt);
+    assert.equal(loadedSt.content, '# SlopTimize Lazy Prompt\n');
+
+    const loadedGraph = tooling.lazyLoadToolingPrompt('graph-navigation', {
+      cwd: graphRepo,
+      env: activeEnv,
+    });
+    assert.equal(loadedGraph.loaded, true);
+    assert.equal(loadedGraph.active, true);
+    assert.equal(loadedGraph.reason, 'loaded');
+    assert.equal(loadedGraph.path, graphPrompt);
+    assert.equal(loadedGraph.content, '# Graph Navigation Lazy Prompt\n');
+
+    const inactiveSt = tooling.lazyLoadToolingPrompt('st', graphRepo, {
+      ...activeEnv,
+      ST_DISABLED: '1',
+    });
+    assert.equal(inactiveSt.loaded, false);
+    assert.equal(inactiveSt.active, false);
+    assert.equal(inactiveSt.reason, 'ST_DISABLED=1');
+    assert.equal(inactiveSt.content, null);
+
+    const unknownKind = tooling.lazyLoadToolingPrompt('bogus-tool', graphRepo, activeEnv);
+    assert.equal(unknownKind.loaded, false);
+    assert.equal(unknownKind.active, false);
+    assert.equal(unknownKind.content, null);
+
+    if (process.platform !== 'win32') {
+      const symlinkPrompt = path.join(promptDir, 'sloptimize-link.md');
+      fs.symlinkSync(slopPrompt, symlinkPrompt);
+      assert.equal(tooling.validatePromptFilePath(symlinkPrompt), null);
+      const symlinkLoad = tooling.lazyLoadToolingPrompt('sloptimize', graphRepo, {
+        ...activeEnv,
+        CREW_SLOPTIMIZE_PROMPT: symlinkPrompt,
+      });
+      assert.equal(symlinkLoad.loaded, false);
+      assert.equal(symlinkLoad.content, null);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// (g) Zero-byte standby guarantee for session-start.js and prompt.js
+// ---------------------------------------------------------------------------
+
+test('standby zero-byte guarantee: session-start.js and prompt.js emit 0 bytes in standby even when st & graph.json exist', () => {
+  const tmp = makeTempDir('mu-tooling-standby-');
+  try {
+    const binDir = path.join(tmp, 'bin');
+    makeFakeExecutable(binDir, 'st');
+    makeFakeExecutable(binDir, 'rustygraphify');
+
+    const promptDir = path.join(tmp, 'prompts');
+    fs.mkdirSync(promptDir, { recursive: true });
+    const slopPrompt = path.join(promptDir, 'sloptimize.md');
+    const graphPrompt = path.join(promptDir, 'graph-navigation.md');
+    fs.writeFileSync(slopPrompt, '# sloptimize\n', 'utf8');
+    fs.writeFileSync(graphPrompt, '# graph-nav\n', 'utf8');
+
+    const graphRepo = path.join(tmp, 'repo-graphed');
+    fs.mkdirSync(path.join(graphRepo, 'rustygraphify-out'), { recursive: true });
+    fs.writeFileSync(path.join(graphRepo, 'rustygraphify-out', 'graph.json'), '{"nodes":[]}\n', 'utf8');
+
+    const standbyEnv = makeIsolatedEnv(tmp, {
+      PATH: binDir,
+      CREW_SLOPTIMIZE_MODE: 'enabled',
+      CREW_GRAPH_NAVIGATION_MODE: 'enabled',
+      CREW_SLOPTIMIZE_PROMPT: slopPrompt,
+      CREW_GRAPH_NAVIGATION_PROMPT: graphPrompt,
+    });
+
+    // Sanity check: tooling state itself resolves active, yet standby hooks MUST still emit 0 bytes
+    const state = tooling.resolveToolingState(graphRepo, standbyEnv);
+    assert.equal(state.sloptimizeActive, true);
+    assert.equal(state.graphNavigationActive, true);
+
+    const sid = 'standby-tooling-zero-bytes';
+    const ssRes = spawnSync(process.execPath, [SESSION_START_SCRIPT], {
+      cwd: ROOT,
+      input: JSON.stringify({ session_id: sid, cwd: graphRepo, source: 'startup' }),
+      env: standbyEnv,
+      encoding: 'utf8',
+      shell: false,
+    });
+    assert.equal(ssRes.status, 0, ssRes.stderr);
+    assert.equal(
+      Buffer.byteLength(ssRes.stdout, 'utf8'),
+      0,
+      `session-start.js must emit 0 bytes in standby mode, emitted: ${ssRes.stdout}`
+    );
+
+    const promptRes = spawnSync(process.execPath, [PROMPT_SCRIPT], {
+      cwd: ROOT,
+      input: JSON.stringify({
+        session_id: sid,
+        cwd: graphRepo,
+        prompt: 'summarize daily active users and checkout conversion metrics',
+      }),
+      env: standbyEnv,
+      encoding: 'utf8',
+      shell: false,
+    });
+    assert.equal(promptRes.status, 0, promptRes.stderr);
+    assert.equal(
+      Buffer.byteLength(promptRes.stdout, 'utf8'),
+      0,
+      `prompt.js must emit 0 bytes in standby mode, emitted: ${promptRes.stdout}`
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
