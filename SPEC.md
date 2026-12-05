@@ -2,9 +2,9 @@
 
 ## 1. Goal & Scope
 
-**MeasureUp** (`openasocket/MeasureUp`) is a standalone, zero-dependency, 8-harness AI coding agent plugin implementing **Delta Dana** (`dana`, default) ↔ **Delta Dave** (`dave`), the **Growth Squad — Data, Analytics & Unit Economics** pillar of the **13-Persona Universal Crew Universe**.
+**MeasureUp** (`openasocket/MeasureUp`) is a standalone, zero-dependency, 9-harness AI coding agent plugin implementing **Delta Dana** (`dana`, default) ↔ **Delta Dave** (`dave`), the **Growth Squad — Data, Analytics & Unit Economics** pillar of the **13-Persona Universal Crew Universe**.
 
-MeasureUp enforces clean event instrumentation, statistically honest experimentation, margin-positive LLM/cloud unit economics, `crew-bench` CI/CD release gating, and `DomainCraft` zero-noise CLI compression telemetry across all 8 Crew-compatible AI coding harnesses (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`).
+MeasureUp enforces clean event instrumentation, statistically honest experimentation, margin-positive LLM/cloud unit economics, `crew-bench` CI/CD release gating, and `DomainCraft` zero-noise CLI compression telemetry across all 9 Crew-compatible AI coding harnesses (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`, `Cursor`).
 
 - **Shared Pitch (verbatim across all manifests and `README.md`):**
   `Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.`
@@ -18,70 +18,97 @@ MeasureUp enforces clean event instrumentation, statistically honest experimenta
 ```text
 MeasureUp/
 ├── AGENTS.md                                 # <= 110 line core ruleset (byte-for-byte identical to skills/measureup/SKILL.md body)
-├── CREW_PROTOCOL.md                          # 13-persona interop, .measureup.json, $CREW_CONFIG_DIR memory, wire envelopes
+├── CREW_PROTOCOL.md                          # 13-persona interop, §4.5 dynamic registry, .measureup.json, $CREW_CONFIG_DIR memory, wire envelopes
+├── INSTALL.md                                # 9-harness installation guide, CLI flags, standby activation & env vars
 ├── SPEC.md                                   # This engineering specification
-├── README.md                                 # Product documentation, Dual Adaptive visual kit, 3 Gates, 8-harness install guide
+├── README.md                                 # Product documentation, Dual Adaptive visual kit, 3 Gates, 9-harness install guide
 ├── LICENSE                                   # MIT License (Copyright (c) 2026 measureup contributors)
-├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.1.6")
-├── plugin.json                               # Root universal plugin manifest (NO hooks key)
+├── crew-persona.json                         # §4.5 self-describing Crew Universe persona manifest (version parity with package.json)
+├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.1.7", bin: measureup-sync)
+├── plugin.json                               # Root universal plugin manifest (NO hooks key; skills: "./skills", agents: "./agents")
 ├── gemini-extension.json                     # Gemini CLI manifest (contextFileName: "AGENTS.md")
 ├── favicon.ico                               # Multi-resolution root favicon (Delta Dana default)
+├── .measureup.json                           # Canonical single-owner MeasureUp telemetry, experiment, COGS & compression store
 ├── .claude-plugin/
 │   ├── plugin.json                           # Claude Code manifest ("hooks": ["./hooks/claude-hooks.json"])
 │   └── marketplace.json                      # Claude Code marketplace descriptor
 ├── .codex-plugin/
-│   └── plugin.json                           # OpenAI Codex manifest ("hooks": "./hooks/claude-hooks.json")
+│   └── plugin.json                           # OpenAI Codex manifest ("skills": "./skills/" only — MUST NOT contain hooks key)
+├── .crew/
+│   └── sparks.example.yaml                   # Mirror of sparks/measureup-sparks.example.yaml for Crew Spark (✦)
+├── .cursor-plugin/
+│   ├── plugin.json                           # Cursor manifest ("hooks": "./hooks/cursor-hooks.json", rules/skills/agents)
+│   └── marketplace.json                      # Cursor marketplace descriptor ("source": "./")
 ├── .github/
 │   ├── copilot-instructions.md               # GitHub Copilot instructions referencing AGENTS.md & 6 skills
-│   └── plugin/
-│       └── plugin.json                       # GitHub Copilot CLI manifest (NO hooks key)
+│   ├── plugin/
+│   │   └── plugin.json                       # GitHub Copilot CLI manifest (NO hooks key)
+│   └── workflows/
+│       └── ci.yml                            # Cross-platform CI (5 jobs: Ubuntu/macOS/Windows on Node 22 + Ubuntu on Node 18/20) + npm pack allowlist check
 ├── .grok-plugin/
-│   └── marketplace.json                      # Grok CLI marketplace descriptor ("source": "./skills")
+│   └── marketplace.json                      # Grok CLI marketplace descriptor ("source": "./")
 ├── .opencode/
 │   └── plugins/
-│       └── measureup.mjs                     # OpenCode / Kilo Code ESM plugin adapter
+│       └── measureup.mjs                     # OpenCode / Kilo Code ESM plugin adapter (active full default)
+├── lib/
+│   └── fs-safe.js                            # Shared O_NOFOLLOW bounded reads, ancestor/tree symlink checks & atomic writes
 ├── pi-extension/
 │   ├── package.json                          # { "type": "module" }
-│   └── index.js                              # Pi / Oh My Pi TUI status strip, /measureup commands & context injection
+│   └── index.js                              # Pi / Oh My Pi TUI status strip, /measureup commands & live context (active full default)
+├── rules/
+│   └── measureup.mdc                         # Cursor lazy-loaded MDC rule (alwaysApply: false)
 ├── agents/
 │   ├── measureup.md                          # Full operator subagent (Delta Dana / Delta Dave, sole writer of .measureup.json)
 │   └── measureup-auditor.md                  # Read-only tracking, experiment, COGS, crew-bench & compression auditor subagent
 ├── skills/
-│   ├── plugin.json                           # Skills-scoped universal manifest (NO hooks key)
-│   ├── measureup/SKILL.md                    # Core 4 Framing Questions, 5-Rung Ladder, 3 Gates (body === AGENTS.md)
-│   ├── measureup-track/SKILL.md              # Branch 1: Event Instrumentation, Schema Taxonomy & Tracking Hygiene
-│   ├── measureup-experiment/SKILL.md         # Branch 2: A/B Statistical Rigor, Power/MDE, SRM, Cohorts & crew-bench Inference
-│   ├── measureup-economics/SKILL.md          # Branch 3: LLM/Cloud COGS, Gross Margin, VV, crew-bench CI/CD & DomainCraft Law
-│   ├── measureup-report/SKILL.md             # Canonical [MEASUREUP-METRIC], [CREW-PUSHBACK], [CREW-SYNC] & inbox/Spark wiring
-│   └── measureup-memory/SKILL.md             # Unified $CREW_CONFIG_DIR 3-Tier Memory Inspector (inspect|pin|edit|forget|reset)
+│   ├── measureup/{SKILL.md,agents/openai.yaml}            # Core Grounded Candor, 4-step Pre-Ship Evidence Ladder & 3 Gates (body === AGENTS.md)
+│   ├── measureup-track/{SKILL.md,agents/openai.yaml}      # Branch 1: Event Instrumentation, Schema Taxonomy & Tracking Hygiene
+│   ├── measureup-experiment/{SKILL.md,agents/openai.yaml} # Branch 2: A/B Statistical Rigor, Power/MDE, SRM, Cohorts & crew-bench Inference
+│   ├── measureup-economics/{SKILL.md,agents/openai.yaml}  # Branch 3: LLM/Cloud COGS, Gross Margin, VV, crew-bench CI/CD & DomainCraft Law
+│   ├── measureup-report/{SKILL.md,agents/openai.yaml}     # Canonical [MEASUREUP-METRIC], [CREW-PUSHBACK], [CREW-SYNC], [MEASUREUP-BRIEF] & inbox/Spark wiring
+│   └── measureup-memory/{SKILL.md,agents/openai.yaml}     # Unified $CREW_CONFIG_DIR 3-Tier Memory Inspector (inspect|pin|edit|forget|reset)
 ├── hooks/
-│   ├── lib.js                                # Level/persona normalization, atomic session state, stdin reader, rules loader
-│   ├── ensemble.js                           # Exact 13-persona CREW_PIPELINE_ORDER leader election & domain-routed banners
-│   ├── ledger.js                             # Sole-owner .measureup.json I/O, strict censorship, stats/COGS/bench/compression math
+│   ├── activation.js                         # Standalone silent standby default (0B until /measureup <prompt>, /measureup on, /crew on, or env opt-in)
+│   ├── lib.js                                # Level/persona normalization, atomic session state, stdin reader, tooling lazy-load & rules loader
+│   ├── ensemble.js                           # §4.5 dynamic N-persona discovery + 13-persona CREW_PIPELINE_ORDER leader election & domain-routed banners
+│   ├── ledger.js                             # Sole-owner .measureup.json I/O, RT-GATE-01 censorship, stats/COGS/bench/compression math
 │   ├── memory.js                             # Unified $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall, Anti-Poisoning & GRPO
 │   ├── guard.js                              # PreToolUse security, ownership, privacy, memory-authority & paranoid gatekeeper
-│   ├── prompt.js                             # UserPromptSubmit router (/measureup, /delta, /dana, /dave, /measureup-memory)
-│   ├── session-start.js                      # SessionStart compact digest (<= 800 tok) + deviation-driven memory injector
-│   ├── subagent-start.js                     # SubagentStart rules + bounded store & memory context forwarder
-│   └── claude-hooks.json                     # Harness hook registration (hooks/hooks.json MUST NOT exist)
+│   ├── prompt.js                             # UserPromptSubmit router (/measureup, /delta, /dana, /dave, /measureup-memory, /crew)
+│   ├── session-start.js                      # SessionStart (0B in standalone standby; when active: <= 800 tok digest + deviation-driven memory injector)
+│   ├── subagent-start.js                     # SubagentStart (0B in standby / utility subagents; when active: rules + bounded store & memory forwarder)
+│   ├── claude-hooks.json                     # Claude Code hook registration (hooks/hooks.json MUST NOT exist)
+│   ├── cursor-adapter.js                     # Cursor lifecycle event adapter translating to shared MeasureUp hooks
+│   └── cursor-hooks.json                     # Cursor hook registration pointing to hooks/cursor-adapter.js
 ├── scripts/
-│   ├── build-assets.js                       # Zero-dependency SVG/PNG/ICO/ICNS visual brand generator
-│   └── install-all.js                        # Hardened hermetic 8-harness installer (shell:false, .cmd shim check, cache pruning)
+│   ├── antigravity-mode.js                   # Antigravity 1x skills vs 4x agents mode switcher & ~/.gemini/GEMINI.md fenced rule sync
+│   ├── build-assets.js                       # Zero-dependency SVG/PNG/ICO/ICNS visual brand generator (--svg-only preserves bespoke PNGs)
+│   ├── codex-config.js                       # Safe legacy Codex features.multi_agent migration via Codex app-server
+│   ├── cursor-sync.js                        # Cursor plugin/rules/agents/hooks.json sync & standalone skill pruning
+│   └── install-all.js                        # Hardened hermetic 9-harness installer (shell:false, .cmd shim check, cache pruning, §4.5 registry)
 ├── sparks/
 │   └── measureup-sparks.example.yaml         # Copy-ready Crew Spark (✦) starter for .crew/sparks.yaml
-├── assets/                                   # Vendored Ledger Light & Terminal Slate Dark SVGs/PNGs for Delta Dana & Delta Dave
+├── assets/                                   # 49 files (+ root favicon.ico = 50 total) in Ledger Light & Terminal Slate Dark for Dana & Dave
 │   ├── logo{,-dark}.{svg,png}
 │   ├── hero{,-dark}.{svg,png}
-│   ├── dana{,-dark}.{svg,png}
-│   ├── dave{,-dark}.{svg,png}
+│   ├── hero-dual{,-dark}.png
+│   ├── dana{,-dark}.{svg,png}, dana-sticker.png
+│   ├── dave{,-dark}.{svg,png}, dave-sticker.png
 │   ├── badge{,-dark,-dave,-dave-dark}.{svg,png}
 │   ├── seal{,-dark,-dave,-dave-dark}.{svg,png}
 │   ├── favicon.ico
-│   └── icons/                                # apple-touch-icon, favicon-{16,32,48}, icon-{192,512,1024}, measureup.icns, dave-*
+│   └── icons/                                # apple-touch-icon, favicon-{16,32,48}, icon-{192,512,1024}, icon-{dana,dave}-512, dave-icon-512, dave-favicon.ico, measureup.icns
 └── test/
+    ├── activation.test.js                    # Standalone silent standby, one-shot, /crew on & utility-subagent tests
+    ├── antigravity-mode.test.js              # Antigravity 1x skills vs 4x agents rollback & GEMINI.md fence tests
+    ├── cursor.test.js                        # Cursor manifests, cursor-adapter.js, hooks.json merge & ensemble tests
+    ├── hardening.test.js                     # RT-GATE-01 multi-view decoding, lib/fs-safe.js symlink/atomic & guard hostile tests
+    ├── harness-targeting.test.js             # --harness / --harnesses filtering, isolation & invalid-flag rejection tests
     ├── hooks.test.js                         # Unit & hostile tests for lib, ensemble, ledger, guard, prompt
     ├── memory.test.js                        # Hermetic tests for $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall & GRPO
-    └── portable.test.js                      # Manifests, pitch parity, asset binary headers, forbidden tokens & installer tests
+    ├── portable.test.js                      # 9-harness manifests, pitch parity, asset binary headers, forbidden tokens & §4.5 installer tests
+    ├── svg-xml.test.js                       # SVG well-formedness & zero-external-fetch verification
+    └── tooling.test.js                       # SlopTimize & RustyGraphify CLI flags, inheritance, lazy-load & clean opt-out tests
 ```
 
 ---
@@ -118,7 +145,7 @@ MeasureUp (`Delta Dana / Dave`) is the **sole writer** of `.measureup.json`.
 | `marginFloorPct` | `number` | Minimum acceptable gross margin percentage (e.g., `70.0`). |
 | `events[]` | `Array<object>` | Typed event contracts (`name`, `schemaVersion`, `idempotencyKey`, `piiScrubbed`, `verified`, `ownerModule`). |
 | `experiments[]` | `Array<object>` | Experiment ledger (`id`, `hypothesis`, `primaryMetric`, `mdeRelative`, `alpha`, `powerTarget`, `requiredPerArm`, `controlN`, `treatmentN`, `srmPValue`, `srmPassed`, `powerMet`, `liftPct`, `ci95`, `medianControl`, `iqrControl`, `medianTreatment`, `iqrTreatment`, `status`). |
-| `unitEconomics` | `object` | Per-unit COGS, local control-plane savings, cross-family catch rate, `INV-LLM-07` churn & VV ledger (`currency`, `revenuePerUnitUsd`, `llmCogsPerUnitUsd`, `cloudCogsPerUnitUsd`, `grossMarginPct`, `marginPositive`, `verifiedValueTotal`, `totalSpendUsd`, `vvPerDollar`, `vvPerMillionTokens`, `localControlPlaneTokens`, `estimatedHarnessTokensSaved`, `crossFamilyDefectCatchRate`, `watchdogReslices`, `reviewLoopRoundsMedian`, `reviewLoopRoundsMax`, `reviewLoopEscalations`). |
+| `unitEconomics` | `object` | Per-unit COGS, local control-plane savings, cross-family catch rate, `INV-LLM-07` churn & VV ledger (`currency`, `revenuePerUnitUsd`, `llmCogsPerUnitUsd`, `cloudCogsPerUnitUsd`, `grossMarginPct`, `marginPositive`, `marginStatus`, `verifiedValueTotal`, `totalSpendUsd`, `vvPerDollar`, `vvPerMillionTokens`, `localControlPlaneTokens`, `estimatedHarnessTokensSaved`, `crossFamilyDefectCatchRate`, `watchdogReslices`, `reviewLoopRoundsMedian`, `reviewLoopRoundsMax`, `reviewLoopEscalations`). |
 | `crewBench` | `object` | 3-arm paired benchmark ledger (`runsPerArm`, `securitySurvivalPct`, `firstPassShipRatePct`, `costPerVerifiedShipUsd`, `tier1ExpressOverheadX`, `reworkMultiplier`, `wallClockSpeedupX`, `storeDigestTokens`, `memoryRun1To5TokenDropPct`, `gateStatus`). |
 | `domainCraftCompression[]` | `Array<object>` | Per-tool CLI compression records (`tool`, `rawBytesAnalyzed`, `tokensEmitted`, `maxStdoutTokens`, `compressionPct`, `invocations`, `detailDrilldowns`, `drilldownRatePct`, `auditSampleRatePct`, `overCompressed`). |
 | `vanityMetricsCut[]` | `Array<string>` | Audit log of eliminated vanity metrics and margin leaks. |
@@ -209,8 +236,8 @@ Every `DomainCraft` CLI analyzer audited or tracked by MeasureUp must obey all 6
 2. **Delta Mode (`--since <checkpoint>`):** Emits only state changes since the prior checkpoint.
 3. **`$0.00/token` Push-Down:** Deterministic parsing, joins, SRM math, and scoring execute in local compiled/CLI code rather than LLM context windows.
 4. **`Crew Spark (✦)` Zero-Token Pre-Filter:** Scheduled/event sweeps execute deterministic commands first and wake an agent only on threshold breaches.
-5. **`max_stdout_tokens` Enforcement:** Strict stdout token budgets (`256` / `512` / `1024`) enforced by `ToolBroker` / CLI wrapper.
-6. **Compression Telemetry & `INV-DC-03` Stratified Deep-Audit Sampling:** Tracks `raw_bytes_analyzed -> tokens_emitted` compression ratio, flags `--detail` drill-down rates `> 40%` as **over-compressed**, and enforces **`1–3%` stratified random deep-audit sampling** plus targeted sampling of **`0.60–0.85` confidence boundary cases** so compression never silently hides true-positive defects.
+5. **`maxStdoutTokens` Enforcement:** Strict stdout token budgets (`256` / `512` / `1024`) enforced by `ToolBroker` / CLI wrapper.
+6. **Compression Telemetry & `INV-DC-03` Stratified Deep-Audit Sampling:** Tracks `rawBytesAnalyzed -> tokensEmitted` compression ratio, flags `--detail` drill-down rates `> 40%` as **over-compressed**, and enforces **`1–3%` stratified random deep-audit sampling** plus targeted sampling of **`0.60–0.85` confidence boundary cases** so compression never silently hides true-positive defects.
 
 ---
 
@@ -221,22 +248,23 @@ MeasureUp integrates declaratively via **Crew Spark (`✦`)** in `.crew/sparks.y
 - Every external `{{SPARK_*}}` payload is wrapped in `<untrusted_event_data untrusted_data="true">` before prompt injection so external events cannot bypass `Memory Write Authority` or mutate `.measureup.json`.
 - Recommended pipeline (`pipeline_name: measureup-telemetry`):
   1. `daily-margin-and-vv-audit` (`time.scheduled`): zero-token local COGS / `.ai-audit/` PRISM / `crew-bench` sweep waking `Delta Dana` only on floor or regression breaches.
-  2. `domaincraft-compression-watch` (`agent.completed`): checks `raw_bytes -> tokens_emitted`, `max_stdout_tokens`, `--detail` drill-down `<= 40%`, and `INV-DC-03` `1–3%` audit sampling.
+  2. `domaincraft-compression-watch` (`agent.completed`): checks `rawBytesAnalyzed -> tokensEmitted`, `maxStdoutTokens`, `--detail` drill-down `<= 40%`, and `INV-DC-03` `1–3%` audit sampling.
   3. `universe-metric-sync` (`universe.sync`): consumes quarantined `[CREW-SYNC]` updates and broadcasts verified `[MEASUREUP-METRIC]` / `[CREW-SYNC]` baselines.
 
 ---
 
-## 10. 8-Harness Manifest & Installer Matrix
+## 10. 9-Harness Manifest & Installer Matrix
 
 | Harness | Manifest / Binding | `hooks` Key Rule |
 | :--- | :--- | :--- |
 | **Claude Code** | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/claude-hooks.json` | `"hooks": ["./hooks/claude-hooks.json"]` |
-| **OpenAI Codex** | `.codex-plugin/plugin.json`, `hooks/claude-hooks.json` | `"hooks": "./hooks/claude-hooks.json"` |
+| **OpenAI Codex** | `.codex-plugin/plugin.json`, `skills/*/agents/openai.yaml` | **MUST NOT** contain `hooks` key (`"skills": "./skills/"` only; Codex `plugin_hooks` was removed) |
 | **GitHub Copilot CLI** | `.github/plugin/plugin.json`, `.github/copilot-instructions.md` | **MUST NOT** contain `hooks` key |
-| **Grok CLI** | `.grok-plugin/marketplace.json` | No `hooks` key (`source: "./skills"`) |
-| **Antigravity CLI** | `plugin.json`, `skills/plugin.json` | **MUST NOT** contain `hooks` key |
+| **Grok CLI** | `.grok-plugin/marketplace.json` | No `hooks` key (`"source": "./"`) |
+| **Antigravity CLI** | `plugin.json` (root only; `skills/plugin.json` MUST NOT exist) | **MUST NOT** contain `hooks` key (`1x` skills mode default via `scripts/antigravity-mode.js`) |
 | **Gemini CLI** | `gemini-extension.json` (`contextFileName: "AGENTS.md"`) | No `hooks` key |
-| **Pi / Oh My Pi** | `package.json` (`pi.extensions`), `pi-extension/{package.json,index.js}` | ESM extension hooks |
-| **OpenCode / Kilo Code** | `.opencode/plugins/measureup.mjs` | ESM plugin hooks |
+| **Pi / Oh My Pi** | `package.json` (`pi.extensions`), `pi-extension/{package.json,index.js}` | ESM extension hooks (`~/.pi/agent/extensions/measureup/`, `~/.omp/agent/extensions/measureup/`) |
+| **OpenCode / Kilo Code** | `.opencode/plugins/measureup.mjs` | ESM plugin hooks (bundle copied to `~/.config/opencode/measureup/` + atomic regular-file re-export shim at `~/.config/opencode/plugins/measureup.mjs`) |
+| **Cursor** | `.cursor-plugin/plugin.json`, `.cursor-plugin/marketplace.json`, `rules/measureup.mdc`, `hooks/{cursor-adapter.js,cursor-hooks.json}` | `"hooks": "./hooks/cursor-hooks.json"` (merged idempotently into `~/.cursor/hooks.json` via `scripts/cursor-sync.js`) |
 
-`scripts/install-all.js` syncs all 8 harnesses hermetically with `shell: false`, scrubbed child environment variables, verified `.cmd` shim resolution (`realpathSync` containment), strict `^[a-z0-9-]+$` Grok TOML merging, and superseded cache-version pruning.
+`scripts/install-all.js` (`npm run sync` / `measureup-sync`) syncs all 9 harnesses hermetically using `lib/fs-safe.js` (`O_NOFOLLOW`, ancestor/tree symlink rejection, atomic sibling-temp writes), `shell: false` with scrubbed child env vars, verified `RT-GATE-10` `.cmd` shim resolution (`realpathSync` containment), strict `^[a-z0-9-]+$` Grok TOML merging, safe Codex `features.multi_agent` migration (`scripts/codex-config.js`), superseded cache-version pruning, per-harness failure isolation, and §4.5 atomic drop-in registration into `$CREW_CONFIG_DIR/registry/{personas/measureup.json,presence.jsonl}`. Supported CLI flags include `--dry-run`, `--json`, `--harness` / `--harnesses`, `--pull` (opt-in; off by default) / `--no-pull`, `--mirror-skills`, `--antigravity-mode=<skills|agents>` (`--antigravity-skills` / `--antigravity-agents`), and `--sloptimize[=auto|enabled|disabled]` / `--graph-nav[=auto|enabled|disabled]`.

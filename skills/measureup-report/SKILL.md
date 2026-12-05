@@ -18,6 +18,8 @@ Before emitting any report or wire block:
 
 ## 2. Canonical Interop Wire Envelopes
 
+> **Hook Fast-Path vs. Full Skill Routing:** On the `hooks/prompt.js` fast-path, `/measureup brief` and `/measureup report brief` invoke `formatMorningBrief` directly, while other `/measureup report <token>` arguments act as the report ID/focus for a `[MEASUREUP-METRIC]` envelope. Full envelope routing (`metric | brief | pushback | sync | inbox | spark | all`) is executed by this `/measureup-report` skill.
+
 ### 2.1 Primary Analytical Verdict — `[MEASUREUP-METRIC]`
 Emit on every completed instrumentation, experiment, COGS, `crew-bench`, or `DomainCraft` compression review, followed by the mandatory 3-line footer:
 

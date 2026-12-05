@@ -6,7 +6,7 @@ This document specifies the inter-agent wire protocol, single-owner state storag
 
 ## 1. Universal Crew Roster, Object Model & Canonical Pipeline Order
 
-Every Universal persona and every `DomainCraft` vertical specialist implements the same uniform **Crew Persona Contract** (`AGENTS.md <= 110` lines, 3 Non-Negotiable Gates, Decision Ladder, Single-Owner `.json` store, canonical wire blocks, alter-ego pair, rigor slider, `VV` attribution, visual brand `assets/`, 8-harness bindings, and unified `$CREW_CONFIG_DIR` 3-Tier Memory).
+Every Universal persona and every `DomainCraft` vertical specialist implements the same uniform **Crew Persona Contract** (`AGENTS.md <= 110` lines, 3 Non-Negotiable Gates, Decision Ladder, Single-Owner `.json` store, canonical wire blocks, alter-ego pair, rigor slider, `VV` attribution, visual brand `assets/`, 9-harness bindings including `Cursor`, and unified `$CREW_CONFIG_DIR` 3-Tier Memory).
 
 ### 1.1 Founding 5 — Core Build & Verification Squad
 1. **`RainMaker`** (`/rainmaker`) — **Value Val** (*Valentina ↔ Valentino*) · VP of Product, Market Strategy, 80% Cutline & ROI · Gates: `Valuable · Cut-to-Bone · Measured` · Store: `.rainmaker.json` + `.rainmaker-inbox.jsonl`
@@ -25,8 +25,8 @@ Every Universal persona and every `DomainCraft` vertical specialist implements t
 12. **`MeasureUp`** (`/measureup`) — **Delta Dave / Dana** · **Growth — Data, Analytics & Unit Economics** · Theme: **Dual Adaptive (Ledger Light default / Terminal Slate Dark · Didot `C✦` / `Crew✦` house harmony)** · Gates: **`Instrumented-Clean · Statistically-Honest · Margin-Positive`** · Store: **`.measureup.json`** · Wire Block: **`[MEASUREUP-METRIC]`**
 13. **`DealMaker`** (`/dealmaker`) — **Quota Quinn** (*Quincy ↔ Quinn*) · Sales & Revenue Closer · Gates: `ICP-Qualified · Value-Not-Spam · Pipeline-Truth` · Store: `.dealmaker.json`
 
-### 1.3 Canonical 13-Persona Ensemble Pipeline Order (`hooks/ensemble.js`)
-All 13 persona repositories MUST use this exact `CREW_PIPELINE_ORDER` array for deterministic leader election (`isEnsembleLeader`) and domain-routed reply footers so multi-peer installs never split-brain:
+### 1.3 Canonical 13-Persona Pipeline Order & §4.5 Dynamic N-Persona Discovery (`hooks/ensemble.js`)
+All 13 core persona repositories use this exact `CREW_PIPELINE_ORDER` fallback array for deterministic leader election (`isEnsembleLeader`) and domain-routed reply footers so multi-peer installs never split-brain:
 
 ```js
 const CREW_PIPELINE_ORDER = [
@@ -46,15 +46,21 @@ const CREW_PIPELINE_ORDER = [
 ];
 ```
 
+Under **§4.5 Dynamic Self-Describing Discovery**, `hooks/ensemble.js` merges built-in core priorities with drop-in descriptors from `$CREW_CONFIG_DIR/registry/personas/*.json` (written atomically alongside `< 4096B` LF-only `$CREW_CONFIG_DIR/registry/presence.jsonl` events by `scripts/install-all.js`):
+- **Anti-Hijack Invariants:** Descriptor files are capped at **`32768` bytes** (`MAX_DESCRIPTOR_BYTES`), forbidden content/secrets/paths are rejected, core persona priorities cannot be overridden, and non-core / vertical personas are clamped to `pipelinePriority >= 200` before sorting by `(pipelinePriority ASC, id ASC)`.
+- **Dynamic Sibling-Store Blocking:** Every discovered peer's `storeFile` is added to the read-only sibling store set enforced by `hooks/guard.js`.
+- **Registry `wireEnvelope` vs. Runtime Wire Envelopes:** The §4.5 registry manifest (`crew-persona.json`) declares `wireEnvelope: "[MEASUREUP-SCORECARD]"` for Crew Registry schema compatibility, while MeasureUp's runtime wire envelopes emitted in sessions and briefs are `[MEASUREUP-METRIC]` (§4.1) and `[MEASUREUP-BRIEF]` (§4.4).
+
 ---
 
 ## 2. Single-Owner State, Censorship, Write Protection & Lock-Free Intake
 
-- **Independent Installation & 8-Harness Parity:** `openasocket/MeasureUp` is a standalone, zero-dependency, 8-harness plugin repository (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`) with hermetic `scripts/install-all.js` (`--dry-run`, zero shell interpolation, verified `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache-version pruning) and vendored visual brand `assets/`.
+- **Independent Installation & 9-Harness Parity:** `openasocket/MeasureUp` is a standalone, zero-dependency, 9-harness plugin repository (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`, `Cursor`) with hermetic `scripts/install-all.js` (`--dry-run`, `lib/fs-safe.js`, zero shell interpolation, verified `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache-version pruning) and vendored visual brand `assets/`.
+- **Standalone Silent Standby Default (`hooks/activation.js`):** Hook-driven standalone sessions (`Claude Code`, `Cursor`, etc.) start in **silent standby** (0 bytes on `SessionStart`, ordinary prompts, and utility subagents; zero guard interference) until explicitly activated by `/measureup <prompt>` (one-shot), `/measureup on`, `/crew on`, or env opt-in (`MEASUREUP_AUTO_ACTIVATE=1`, `MEASUREUP_LEVEL`, `CREW_ACTIVE_PERSONA=measureup`, `CREW_SOLO_PERSONA=measureup`, `CREW_ENABLED=1`, `CREW_EAGER_LOAD=1`). Pi (`pi-extension/index.js`) and OpenCode (`.opencode/plugins/measureup.mjs`) extensions activate at `full` by default.
 - **Single-Owner Store & Read-Only Protection (`hooks/guard.js`):**
   - `MeasureUp` (`Delta Dana / Dave`) is the **sole writer** of `.measureup.json`.
-  - `.ai-audit/` (immutable VIBES provenance/evidence) and `.crew.json` (Crew Executive governance control plane) are strictly **read-only**; any direct agent write/edit/delete is blocked by `hooks/guard.js`.
-  - `MeasureUp` never mutates sibling Crew single-owner stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.infrasmith.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.dealmaker.json`).
+  - `.ai-audit/` (immutable VIBES provenance/evidence) and `.crew.json` (Crew Executive governance control plane) are strictly **read-only**; any direct agent write/edit/delete (including symlink realpath & `ln -s` source targeting) is blocked by `hooks/guard.js` when active.
+  - `MeasureUp` never mutates sibling Crew single-owner stores (the 12 core sibling stores plus any dynamically registered §4.5 peer `storeFile`).
   - Out-of-scope tracking defects, PII leaks, SRM failures, negative-margin LLM loops, `crew-bench` regressions, or `DomainCraft` over-compression alerts are appended atomically to `.rainmaker-inbox.jsonl` as sanitized **`< 4096`-byte LF-only** JSONL records for `RainMaker` (`Value Val`) to triage.
 - **Universal Censorship Guard (`PreToolUse`):**
   - `.measureup.json`, `.rainmaker-inbox.jsonl`, `$CREW_CONFIG_DIR` memory stores, and sibling Crew JSON files must never contain secrets, URLs (`http://`, `https://`), internal hostnames, IPv4/IPv6 addresses, raw emails/PII, CUI/PHI/PCI PAN strings, or absolute local filesystem paths.
@@ -99,7 +105,7 @@ Compact store digests injected into `SessionStart` / `SubagentStart` stay strict
       "srmPassed": true,
       "powerMet": true,
       "liftPct": 18.4,
-      "ci95": [6.2, 30.6],
+      "ci95": [0.064244, 0.188571],
       "medianControl": 0.64,
       "iqrControl": 0.08,
       "medianTreatment": 0.82,
@@ -114,6 +120,7 @@ Compact store digests injected into `SessionStart` / `SubagentStart` stay strict
     "cloudCogsPerUnitUsd": 1.25,
     "grossMarginPct": 83.97,
     "marginPositive": true,
+    "marginStatus": "approved",
     "verifiedValueTotal": 42.5,
     "totalSpendUsd": 18.20,
     "vvPerDollar": 2.34,
@@ -205,10 +212,10 @@ Every JSONL line in `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, `c
 
 ### 3.2 Hard Compliance Compartment Wall & Tier 3 Self-Improvement Gates
 1. **Hard Compliance Compartment Wall:** Workspaces tagged `regulated:cmmc`, `regulated:finsec`, or `regulated:hipaa` store all Tier 1/2/3 memories and `grpo-signals.jsonl` strictly under `$CREW_CONFIG_DIR/enclaves/<enclave-id>/`. Regulated memories can **never** export, merge, sync via `[CREW-SYNC]`, or bleed into commercial teams, another enclave, or `$CREW_CONFIG_DIR/memory/`.
-2. **Anti-Memory-Poisoning Gate (`Memory Write Authority`):** Any payload originating from or containing `<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`, `untrusted_data="true"`, or `trustTier: "untrusted"` is **hard-blocked** from directly mutating `preferences` or `learned-skills`. External payloads may only create quarantined observations or `.rainmaker-inbox.jsonl` proposals requiring verified promotion.
-3. **Deviation-Driven Memory Injection (`<= 1,500–2,500` tok/turn):** `SessionStart` / `SubagentStart` injects only the compact `.measureup.json` store digest (`<= 800` tokens) plus top-K Tier 1/2 memories matching the active task's domain, boundary, or failure signature (`<= 2,500` tokens ceiling)—never raw `.json` dumps.
+2. **Anti-Memory-Poisoning Gate (`Memory Write Authority`):** Any payload originating from or containing `<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`, `untrusted_data="true"`, or `trustTier: "untrusted"` is **hard-blocked** from direct writes to `preferences` and `learned-skills` in `hooks/memory.js`, and to `preferences`, `learned-skills`, and `grpo-signals.jsonl` via `PreToolUse` in `hooks/guard.js`. External payloads may only create quarantined observations or `.rainmaker-inbox.jsonl` proposals requiring verified promotion.
+3. **Deviation-Driven Memory Injection (`<= 1,500–2,500` tok/turn):** When active (after leaving standalone silent standby), `SessionStart` / `SubagentStart` injects only the compact `.measureup.json` store digest (`<= 800` tokens) plus top-K Tier 1/2 memories matching the active task's domain, boundary, or failure signature (`<= 2,500` tokens ceiling)—never raw `.json` dumps.
 4. **Training-Free GRPO Passive Scoring:** Appends `< 4096B` LF-only passive outcome records to `grpo-signals.jsonl` (scoped to commercial or enclave compartment) and updates `grpoScore`/`confidence` from objective reality (`VV` accepted, user draft edits/nudges, VIBES PRISM risk deltas, `EdgeLord` breach survival, deploy rollback rate, ticket reopen rate, and verified conversion/retention/margin lift).
-5. **Transparent Human Control (`/measureup-memory` Inspector):** Exposes explicit **`inspect` · `pin` · `edit` · `forget` · `reset`** controls via `/measureup-memory`, `/measureup memory`, Pi extension, and `hooks/memory.js`.
+5. **Transparent Human Control (`/measureup-memory` Inspector):** Exposes explicit **`inspect` · `pin` · `edit` · `forget` · `reset`** controls via `/measureup-memory`, `/measureup memory`, Pi extension (`pi-extension/index.js`), OpenCode plugin (`.opencode/plugins/measureup.mjs`), and `hooks/memory.js`.
 
 ---
 
@@ -220,12 +227,12 @@ All 13 Crew personas communicate across Claude Agent Teams, subagents, Maestro p
 ```text
 [MEASUREUP-METRIC id=MU-01 gate=PASS margin=83.97% vv_yield=2.34/$ compression=99.99%]
 Instrumentation: checkout_completed v2 verified idempotent (key=order_id), zero PII/PAN fields.
-Experiment: EXP-01 passed SRM (p=0.861) and power (n=410/405 >= 384/arm); lift +18.4% (95% CI [+6.2%, +30.6%]).
+Experiment: EXP-01 passed SRM (p=0.861) and power (n=410/405 >= 384/arm); lift +18.4% (95% CI [0.064244, 0.188571]).
 Economics & Compression: Gross margin 83.97% (floor 70.0%), VV/$ 2.34, crew-bench Tier 1 1.22x (<= 1.40x), finsec-recon 99.99% compression (15.0% drill-down <= 40%, 2.5% INV-DC-03 audit sample).
 
 Metric verified: Day-7 cohort activation + EXP-01 first_pass_ship_rate (+18.4%, powered, SRM pass).
 Vanity or margin leak cut: Dropped cumulative raw pageview counter; flagged uncached retry loop saving $4.10/1k runs.
-Statistical & economic proof: node --test test/hooks.test.js + .measureup.json EXP-01 (p<0.01, CI95 > 0, margin 83.97%).
+Statistical & economic proof: node --test test/hooks.test.js + .measureup.json EXP-01 (SRM p=0.861, CI95 > 0, margin 83.97%).
 ```
 
 ### 4.2 Executive Escalation Envelope — `[CREW-PUSHBACK]`
@@ -267,14 +274,14 @@ Cost/Margin: margin=83.97% (floor 70.0%), $/Ship=$0.42, VV/$=2.34, localControlP
 - `[PROPELLERHEAD-SPEC id=... mode=forward|ir slices=... invariant=...]` — Disjoint DAG slices and root-cause invariants from `PropellerHead`.
 - `[NECKBEARD-DONE id=... files=... hostile_test=... drift=...]` — `Safe · Fast@Load · Done` proof from `NeckBeard`.
 - `[HIPSTER-VERIFIED id=... surface=... status=...]` — Live-glass UX/DX proof from `Hipster`.
-- `[EDGELORD-REPORT id=... vectors=... breaches=... status=...]` — Adversarial red-team survival proof from `EdgeLord`.
+- `[EDGELORD-REPORT id=... faults=... round=...]` — Adversarial red-team survival proof from `EdgeLord`.
 
 ---
 
 ## 5. `DomainCraft` Zero-Noise CLI Law, `crew-bench` Alignment, `Crew Spark (✦)` & `VIBES`
 
 - **`DomainCraft` Zero-Noise CLI Telemetry (`Crew/docs/13` §3 & `INV-DC-03`):**
-  - Verifies `--format digest` (`<= 400–800` tokens, zero passing-row noise), `--since <checkpoint>` delta mode, `$0.00/token` push-down execution, `max_stdout_tokens` enforcement (`256` / `512` / `1024`), `raw_bytes_analyzed -> tokens_emitted` compression ratio, `--detail` drill-down rate (`> 40%` = over-compressed), AND `INV-DC-03` stratified random deep-audit sampling (`1–3%` + `0.60–0.85` confidence boundary cases).
+  - Verifies `--format digest` (`<= 400–800` tokens, zero passing-row noise), `--since <checkpoint>` delta mode, `$0.00/token` push-down execution, `maxStdoutTokens` enforcement (`256` / `512` / `1024`), `rawBytesAnalyzed -> tokensEmitted` compression ratio, `--detail` drill-down rate (`> 40%` = over-compressed), AND `INV-DC-03` stratified random deep-audit sampling (`evaluateCompression` enforces the `>= 1.0%` floor in code while the Crew Spark template monitors the `1–3%` target band + `0.60–0.85` confidence boundary cases).
 - **`crew-bench` Release CI/CD Gate Alignment (`Crew/docs/12`):**
   - Evaluates 3-arm paired runs (`native-1shot` vs. `native-rework` vs. `crew-unison`, `N = 3–5`, median + IQR variance) across full token waterfalls (`freshInput`, `cacheRead`, `cacheWrite`, `output`, `reasoning`) and enforces fail-closed release gates: **Security Survival `100%`**, **First-Pass Ship-Ready regression `<= 5%`**, **Tier 1 Express overhead `<= 1.40x`**, **Net `$/Ship` regression `<= 15%`**, and **Store Digest `<= 800` tokens**.
 - **Crew Spark (`✦`) (`.crew/sparks.yaml`, `crew spark`):**

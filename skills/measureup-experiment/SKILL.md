@@ -22,10 +22,10 @@ Never evaluate an experiment or call a winner without a pre-registered specifica
 
 ## 2. Sample Ratio Mismatch (SRM) Hard Invalidation (`p < 0.01`)
 
-Before inspecting lift or p-values, ALWAYS run the 1-df Pearson chi-square goodness-of-fit test on observed arm counts `(controlN, treatmentN)` against the configured traffic allocation (`expectedSplit`, default `0.50`):
+Before inspecting lift or p-values, ALWAYS run the 1-df Pearson chi-square goodness-of-fit test on observed arm counts `(controlN, treatmentN)` against the configured treatment traffic share (`expectedSplit`, default `0.50`):
 
 - `N = controlN + treatmentN`
-- `E_c = N * expectedSplit`, `E_t = N * (1 - expectedSplit)`
+- `E_t = N * expectedSplit`, `E_c = N * (1 - expectedSplit)` (where `expectedSplit` is treatment traffic share, default `0.50`)
 - `chi2 = (controlN - E_c)^2 / E_c + (treatmentN - E_t)^2 / E_t`
 - `srmPValue = erfc(sqrt(chi2 / 2))`
 
@@ -35,7 +35,7 @@ Before inspecting lift or p-values, ALWAYS run the 1-df Pearson chi-square goodn
 
 When `srmPassed === true` and `powerMet === true` (`Math.min(controlN, treatmentN) >= requiredPerArm`):
 
-- Compute control rate `r_c`, treatment rate `r_t`, absolute delta `d = r_t - r_c`, relative lift `liftPct = ((r_t - r_c) / r_c) * 100`, unpooled standard error `se = sqrt(r_c*(1-r_c)/controlN + r_t*(1-r_t)/treatmentN)`, two-sided 95% confidence interval `[d - 1.96*se, d + 1.96*se]` (reported in percentage points and relative %), and pooled two-proportion `z` / two-sided `pValue`.
+- Compute control rate `r_c`, treatment rate `r_t`, absolute delta `d = r_t - r_c`, relative lift `liftPct = ((r_t - r_c) / r_c) * 100`, unpooled standard error `se = sqrt(r_c*(1-r_c)/controlN + r_t*(1-r_t)/treatmentN)`, two-sided confidence interval `[d - z_(1 - alpha/2)*se, d + z_(1 - alpha/2)*se]` using exact `normalQuantile(1 - alpha / 2)` (stored in `.measureup.json` `ci95` as absolute proportion bounds; convertible to percentage points and relative % in prose), and pooled two-proportion `z` / two-sided `pValue`.
 - Assign deterministic verdict:
   - **`srm_failed`**: `srmPValue < 0.01` (always overrides lift).
   - **`underpowered`**: `Math.min(controlN, treatmentN) < requiredPerArm`.
