@@ -76,3 +76,12 @@ Whenever anyone attempts to declare a winner despite `srmPassed === false`, `pow
 2. **Persist to `.measureup.json` `experiments[]`** (sole owner, strictly censored) with `id`, `hypothesis`, `primaryMetric`, `mdeRelative`, `alpha`, `powerTarget`, `requiredPerArm`, `controlN`, `treatmentN`, `srmPValue`, `srmPassed`, `powerMet`, `liftPct`, `ci95`, `medianControl`, `iqrControl`, `medianTreatment`, `iqrTreatment`, and honest `status`.
 3. If the SRM failure or tracking break originates outside MeasureUp's scope, append a sanitized `< 4096B` LF-only escalation to `.rainmaker-inbox.jsonl`.
 4. Emit `[MEASUREUP-METRIC id=... gate=PASS|PUSHBACK|INSUFFICIENT_POWER ...]` and close with the mandatory 3-line footer (`Metric verified:`, `Vanity or margin leak cut:`, `Statistical & economic proof:`).
+
+## 7. Local Deterministic Engine & On-Demand Tools
+
+Run `$0.00/token` deterministic Gate 2 math locally before narrating experiment verdicts:
+
+- **Power, SRM & sequential bounds:** `node engine/stats-margin.js power-srm ... [--looks <k>/<K>] [--local-only]` — invokes the Crew Foundry `ab_power_srm_calc` WASM bridge (with local JS fallback) for `requiredPerArm`, chi-square SRM (`p >= 0.01`), 95% CIs, and O'Brien-Fleming `--looks` sequential bounds.
+- **CUPED & cohorts:** `node engine/stats-margin.js cuped --input <file>` (paired variance reduction) and `node engine/stats-margin.js cohort --input <file> [--enclave]` (local DuckDB `-readonly` with pure-JS fallback for Day-1/7/30 retention + median/IQR).
+- **3-arm paired `crew-bench`:** `node engine/stats-margin.js bench-audit --input <file> [--spark-delta]` — evaluates `N >= 3` paired runs (`native-1shot`, `native-rework`, `crew-unison`) and all 5 CI/CD gates.
+- **Hard invariants:** Scrubbed JSON stdout capped strictly at `<= 8 KiB` (`8192` B); full tables/CSVs written to `.local/` (or contained `--out` via `O_NOFOLLOW`).

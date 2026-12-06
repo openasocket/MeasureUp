@@ -96,3 +96,11 @@ Whenever a pricing tier, AI workflow, `crew-bench` candidate, or `DomainCraft` t
 2. **Persist verified baselines** to `.measureup.json` (`unitEconomics` including `localControlPlaneTokens`, `estimatedHarnessTokensSaved`, `crossFamilyDefectCatchRate`, `watchdogReslices`, `reviewLoopRoundsMedian`, `reviewLoopRoundsMax`, `reviewLoopEscalations`; `crewBench`; `domainCraftCompression[]`; `vanityMetricsCut[]`) — strictly censored, zero secrets/URLs/PII/local paths.
 3. Append out-of-scope margin leaks, `INV-LLM-07` churn spikes, or `crew-bench` regressions as sanitized `< 4096B` LF-only records to `.rainmaker-inbox.jsonl`.
 4. Emit `[MEASUREUP-METRIC id=... gate=PASS|PUSHBACK ...]` (or the 4-Part Morning Metric Brief `Done · Waiting on You · Failed · Cost/Margin` on recurring sweeps) and end with the mandatory 3-line footer (`Metric verified:`, `Vanity or margin leak cut:`, `Statistical & economic proof:`).
+
+## 6. Local Deterministic Engine & On-Demand Tools
+
+Run `$0.00/token` deterministic Gate 3 economics, benchmark, and connector checks locally:
+
+- **COGS & bleed forensics:** `node engine/stats-margin.js cogs ... [--enclave]` — prices full LLM + cloud waterfalls offline from SHA-256-verified `$CREW_CONFIG_DIR/datasets/litellm-model-pricing/` and `cloud-pricing/` (compact built-in fallback), flags cache-write/retry bleed and `$0.00` local control-plane savings, and ingests `.ai-audit/` and Crew SQLite ledgers strictly read-only.
+- **`crew-bench` & `DomainCraft` audit:** `node engine/stats-margin.js bench-audit --input <file> [--spark-delta]` — checks all 5 CI/CD release gates, `INV-LLM-07` churn, `DomainCraft` drill-down (`<= 40%`), and `INV-DC-03` sampling (`<= 8 KiB` JSON stdout; full artifacts to `.local/`).
+- **Read-only MCP connectors:** Validate declarative templates under `connectors/templates/` (`posthog`, `amplitude`, `mixpanel`, `stripe-billing`, `sql-warehouse`) via `node connectors/mcp-templates.js --list|--validate|--check-sql --json` — enforces `INV-16` env-var-only auth, single-statement `SELECT`/`LIMIT` guards, `--enclave` fail-closed blocking, and `<untrusted_external_human_data>` payload fencing.

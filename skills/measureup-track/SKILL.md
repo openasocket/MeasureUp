@@ -69,3 +69,11 @@ When an event passes all 6 checks:
   - `Metric verified:`
   - `Vanity or margin leak cut:`
   - `Statistical & economic proof:`
+
+## 6. Local Deterministic Engine & On-Demand Tools
+
+Run `$0.00/token` deterministic Gate 1 verification before spending LLM tokens on manual scans:
+
+- **Static emitter scan:** `node engine/track-audit.js scan-code <path>` — verifies `snake_case` `object_action` names, `schemaVersion`, `idempotencyKey`, silent-drop empty `catch {}`, React `useEffect` double-fire hazards, and PII/CUI/PHI/PAN/secret leaks.
+- **JSONL sample audit:** `node engine/track-audit.js audit-events <file.jsonl>` — validates the 6-point Typed Event Contract, duplicate `idempotencyKey` rate, and recursive leak detection on bounded `O_NOFOLLOW` samples.
+- **Hard invariants:** Scrubbed JSON stdout capped strictly at `<= 8 KiB` (`8192` B), full redacted findings written to `.local/` (or contained `--out`), zero raw leaked values echoed, and pre-formatted `< 4096B` LF-only `.rainmaker-inbox.jsonl` `P0-MUST-FIX` proposal (written only with `--emit-inbox`).
