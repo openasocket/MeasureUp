@@ -54,6 +54,7 @@
     "assets": "node scripts/build-assets.js",
     "check:tools": "node scripts/install-tools.js --check",
     "install:tools": "node scripts/install-tools.js",
-    "engine:stats-margin": "node engine/stats-margin.js"
+    "engine:stats-margin": "node engine/stats-margin.js",
+    "engine:track-audit": "node engine/track-audit.js"
   }
 }
