@@ -85,7 +85,7 @@ To roll back to native custom plugin agents (`4x`), run `node scripts/install-al
 | 7 | **Pi / Oh My Pi** (`pi`) | `~/.pi/agent/extensions/measureup/`, `~/.omp/agent/extensions/measureup/` | `package.json` (`"pi"` entry), `pi-extension/index.js` |
 | 8 | **OpenCode / Kilo Code** (`opencode`) | `~/.config/opencode/measureup/` + `~/.config/opencode/plugins/measureup.mjs` (ESM re-export shim) | `.opencode/plugins/measureup.mjs` |
 | 9 | **Cursor** (`cursor`) | `~/.cursor/plugins/measureup/`, `~/.cursor/rules/measureup.mdc`, `~/.cursor/agents/`, `~/.cursor/hooks.json` | `.cursor-plugin/plugin.json`, `rules/measureup.mdc`, `hooks/cursor-adapter.js` |
-| 10 | **Crew Registry** | `$CREW_CONFIG_DIR/registry/personas/measureup.json`, `$CREW_CONFIG_DIR/registry/presence.jsonl` | `crew-persona.json` (`installerTargets` stripped for Rust `deny_unknown_fields`; `<4096B` LF-only JSONL presence log) |
+| 10 | **Crew Registry** | `$CREW_CONFIG_DIR/registry/personas/measureup.json`, `$CREW_CONFIG_DIR/registry/presence.jsonl` | [`crew-persona.json`](crew-persona.json) (`installerTargets` & `tooling` validated and stripped for Rust `#[serde(deny_unknown_fields)]`; `<4096B` LF-only JSONL presence log) |
 
 ## Per-Harness Install Notes
 
@@ -171,9 +171,85 @@ node scripts/install-all.js --harness cursor
 
 Copies the MeasureUp plugin bundle (including `skills/` and `lib/fs-safe.js`) into `~/.cursor/plugins/measureup/`, installs the lazy MDC rule [`rules/measureup.mdc`](rules/measureup.mdc) into `~/.cursor/rules/measureup.mdc`, copies subagents into `~/.cursor/agents/`, idempotently merges `sessionStart`, `subagentStart`, `beforeSubmitPrompt`, and `preToolUse` entries into `~/.cursor/hooks.json` via `hooks/cursor-adapter.js` without touching sibling personas or user hooks, and prunes stale standalone `~/.cursor/skills/measureup*` copies by default unless `--mirror-skills` is passed.
 
-### 10. Crew Registry Drop-In Presence
+### 10. Crew Registry Drop-In Presence & `"tooling"` Discovery
 
-Every non-dry-run install atomically writes MeasureUp's descriptor to `$CREW_CONFIG_DIR/registry/personas/measureup.json` (stripping `installerTargets` so Rust's `#[serde(deny_unknown_fields)]` parses it cleanly while the repo `crew-persona.json` retains `installerTargets`) and appends one sanitized, `< 4096`-byte LF-only JSONL presence event to `$CREW_CONFIG_DIR/registry/presence.jsonl`.
+Every non-dry-run install syncs `engine/`, `connectors/`, and `hooks/` (including [`hooks/tooling.js`](hooks/tooling.js)) alongside MeasureUp's skills and rules, validates optional repo-relative `"tooling"` metadata in [`crew-persona.json`](crew-persona.json) (rejecting absolute paths, `..` traversal, symlinks, or missing repo targets), atomically writes MeasureUp's descriptor to `$CREW_CONFIG_DIR/registry/personas/measureup.json` (stripping both `installerTargets` and `tooling` so Rust's `#[serde(deny_unknown_fields)]` parses it cleanly while repo [`crew-persona.json`](crew-persona.json) retains discovery metadata), and appends one sanitized, `< 4096`-byte LF-only JSONL presence event to `$CREW_CONFIG_DIR/registry/presence.jsonl`.
+
+## Local Deterministic Engines, Optional CLI Tools & Offline Datasets
+
+MeasureUp's core Node.js engines run with zero external npm dependencies (`<= 8 KiB` scrubbed JSON stdout; full CSV/JSON tables written to `.local/` or a contained `--out` path via `O_NOFOLLOW`):
+
+- **[`engine/stats-margin.js`](engine/stats-margin.js):** `power-srm` (sample size, 95% CI, chi-square SRM `p >= 0.01`, O'Brien-Fleming `--looks <k>/<K>`, Crew Foundry `ab_power_srm_calc` WASM bridge with `--local-only` JS fallback), `cuped` (paired variance reduction), `cohort` (Day-1/7/30 retention + median/IQR via local DuckDB `-readonly` or `--pure-js` fallback), `cogs` (full LLM + cloud waterfall, cache-write/retry bleed, `$0.00` local control-plane, read-only `.ai-audit/` & Crew SQLite ledger), and `bench-audit` (3-arm paired `crew-bench`, `INV-LLM-07` churn, `DomainCraft` compression / `INV-DC-03`, and `--spark-delta` `NO_CHANGE` filter).
+- **[`engine/track-audit.js`](engine/track-audit.js):** `scan-code <path>` and `audit-events <jsonl>` for Gate 1 (`Instrumented-Clean`) Typed Event Contract checks, silent-drop empty `catch {}` / React `useEffect` double-fire detection, and non-overridable `HARD_BLOCK` PII/CUI/PHI/PAN/secret leak auditing with redacted `< 4096B` `.rainmaker-inbox.jsonl` `P0-MUST-FIX` proposals (`--emit-inbox`).
+
+### Optional Local Analytics CLI Installer (`scripts/install-tools.js`)
+
+MeasureUp **never** auto-installs external binaries. Invoke [`scripts/install-tools.js`](scripts/install-tools.js) explicitly to check or install optional local analytics CLIs across macOS, Linux, and Windows (`shell: false` everywhere, zero `curl | sh` / `wget | sh`, scrubbed loader/shell env vars, `<= 8 KiB` JSON stdout):
+
+```bash
+# Inspect installed vs. missing tools (no disk mutation)
+node scripts/install-tools.js --check --json
+# or: npm run check:tools
+
+# Preview exact install plan across all categories
+node scripts/install-tools.js --dry-run --category all --json
+
+# Install core local analytics CLIs (duckdb, jq)
+node scripts/install-tools.js --category core
+
+# Install isolated Python stats stack (uv, scipy, statsmodels) without sudo
+node scripts/install-tools.js --category python-stats --no-sudo
+
+# Target specific tool IDs
+node scripts/install-tools.js --tools duckdb,jq
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--check`, `--list` | Report installed vs. missing tool status without installing. |
+| `--dry-run` | Preview the exact OS install plan without mutating disk. |
+| `--category <csv>` | Filter tool catalog by category: `core` (`duckdb`, `jq`), `python-stats` (`uv`, `scipy`, `statsmodels` in an isolated `uv` venv), or `all`. |
+| `--tools <csv>` | Select specific tool IDs (`duckdb`, `jq`, `uv`, `scipy`, `statsmodels`). |
+| `--platform <darwin\|linux\|win32>` | Override OS target for inspection or `--dry-run` planning. |
+| `--no-sudo` | Skip Linux root package managers and restrict to user-space installers only. |
+| `--fail-fast` | Abort immediately on the first failed tool installation. |
+| `--json` | Emit compact machine-readable JSON summary (`<= 8 KiB`). |
+
+### Offline Pricing Datasets & `--enclave` Behavior
+
+[`engine/pricing-store.js`](engine/pricing-store.js) loads offline multi-provider LLM and cloud pricing from `$CREW_CONFIG_DIR/datasets/litellm-model-pricing/` and `$CREW_CONFIG_DIR/datasets/cloud-pricing/` with fail-closed SHA-256 verification and `O_NOFOLLOW` containment (falling back to compact built-in catalogs when offline before sync):
+
+```bash
+# Populate offline pricing datasets while online (optional)
+crew datasets sync --dataset litellm-model-pricing
+crew datasets sync --dataset cloud-pricing
+```
+
+- **Enclave isolation (`--enclave`):** For `CMMC`, `FinSec`, and `HIPAA` workspaces, passing `--enclave` to `engine/stats-margin.js` or `connectors/mcp-templates.js` forbids outbound network I/O, blocks DuckDB `INSTALL`/`LOAD`/writable `ATTACH`/HTTP/S3 URIs, forwards `--enclave` to read-only local `crew datasets query` calls, and fails closed on all external MCP connectors.
+
+### Read-Only MCP Connector Templates (`connectors/templates/`)
+
+Declarative read-only analytics and billing templates live in [`connectors/templates/`](connectors/templates/) and are validated locally via [`connectors/mcp-templates.js`](connectors/mcp-templates.js) (`npm run connectors:validate`):
+
+| Template | File | Required Env Vars (`INV-16` Env-Var-Only Auth) |
+| :--- | :--- | :--- |
+| **PostHog** | [`connectors/templates/posthog.json`](connectors/templates/posthog.json) | `POSTHOG_API_KEY`, `POSTHOG_PROJECT_ID` |
+| **Amplitude** | [`connectors/templates/amplitude.json`](connectors/templates/amplitude.json) | `AMPLITUDE_API_KEY`, `AMPLITUDE_SECRET_KEY` |
+| **Mixpanel** | [`connectors/templates/mixpanel.json`](connectors/templates/mixpanel.json) | `MIXPANEL_SERVICE_ACCOUNT_USER`, `MIXPANEL_SERVICE_ACCOUNT_SECRET`, `MIXPANEL_PROJECT_ID` |
+| **Stripe Billing** | [`connectors/templates/stripe-billing.json`](connectors/templates/stripe-billing.json) | `STRIPE_READONLY_KEY` |
+| **Postgres / BigQuery** | [`connectors/templates/sql-warehouse.json`](connectors/templates/sql-warehouse.json) | `POSTGRES_READONLY_DSN`, `BIGQUERY_PROJECT_ID`, `GOOGLE_APPLICATION_CREDENTIALS` |
+
+Every template enforces `readOnly: true`, `enclaveAllowed: false`, `maxRows <= 500`, `maxResponseBytes <= 8192`, `INV-16` env-var-only credentials (never embedded in JSON or committed to git), and `<untrusted_external_human_data>` payload fencing. Validate templates or read-only SQL queries before execution:
+
+```bash
+node connectors/mcp-templates.js --list --json
+node connectors/mcp-templates.js --validate stripe-billing --json
+node connectors/mcp-templates.js --check-sql "SELECT cohort_day, COUNT(*) FROM events GROUP BY 1 LIMIT 100" --json
+```
+
+### Tooling Policy Parity (`hooks/tooling.js`)
+
+[`hooks/tooling.js`](hooks/tooling.js) provides shared tri-state (`auto | enabled | disabled`) policy resolution for SlopTimize (`st`) and RustyGraphify (`rustygraphify`), bounded `O_NOFOLLOW` prompt lazy-loading (`sloptimize.md`, `graph-navigation.md`), PATH binary validation, and `$XDG_CONFIG_HOME/measureup/config.json` persistence — while guaranteeing `0`-byte hook output during standalone standby sessions.
 
 ## Activation & Standby Behavior
 

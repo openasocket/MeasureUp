@@ -117,6 +117,41 @@ MeasureUp ships **6 skills** plus **2 native subagents** ([`agents/measureup.md`
 
 ---
 
+## Local Deterministic Engines, Offline Datasets & Read-Only Connectors
+
+MeasureUp pushes Gate 1, Gate 2, and Gate 3 verification into `$0.00/token` deterministic local Node.js CLIs (zero runtime npm dependencies) while capping all CLI JSON stdout at **`<= 8 KiB`** (`8192` bytes) and writing full CSV/JSON tables to `.local/` (or a repo-contained `--out` path via `O_NOFOLLOW`):
+
+- **Experiment, Cohort, COGS & `crew-bench` Engine ([`engine/stats-margin.js`](./engine/stats-margin.js)):**
+  - `power-srm`: sample-size floor, two-proportion lift + 95% CI, chi-square SRM (`p >= 0.01`), O'Brien-Fleming sequential alpha-spending bounds (`--looks <k>/<K>`), and Crew Foundry `ab_power_srm_calc` WASM bridge with local JS fallback (`--local-only`).
+  - `cuped`: CUPED variance reduction from paired `(arm, preMetric, postMetric)` JSON/CSV samples.
+  - `cohort`: Day-1/7/30 retention and median/IQR summaries via local DuckDB (`-readonly`) or pure-JS fallback (`--pure-js`), writing full tables to `.local/`.
+  - `cogs`: full LLM token waterfall (`freshInput`, `cacheRead`, `cacheWrite`, `output`, `reasoning`) + cloud COGS, cache-write/retry bleed forensics, `$0.00` local control-plane attribution, `$/Ship`, `VV/$`, and read-only `.ai-audit/` & Crew SQLite ledger ingestion.
+  - `bench-audit`: 3-arm paired `crew-bench` (`N >= 3`) release-gate evaluator, `INV-LLM-07` churn check, `DomainCraft` compression / `INV-DC-03` audit sampling, and `--spark-delta` `NO_CHANGE` pre-filter for zero-token `Crew Spark (✦)` sweeps.
+- **Gate 1 Event-Schema & Telemetry-Leak Auditor ([`engine/track-audit.js`](./engine/track-audit.js)):**
+  - `scan-code <path>`: static scan across `.js/.ts/.tsx/.jsx/.py/.rs/.go` emitters (`analytics.track`, `posthog.capture`, `amplitude.track`, `mixpanel.track`, `trackEvent`, `logEvent`) verifying `snake_case` `object_action` names, `schemaVersion`, `idempotencyKey`, silent-drop empty `catch {}`, React `useEffect` double-fire hazards, and PII/CUI/PHI/PAN/secret leaks.
+  - `audit-events <jsonl>`: bounded `O_NOFOLLOW` JSONL audit against the 6-point Typed Event Contract and duplicate-retry rate. Any PII/CUI/PHI/PAN/secret leak triggers a non-overridable `HARD_BLOCK`, never echoes raw leaked values, writes full redacted findings to `.local/`, and prepares a `< 4096B` LF-only `.rainmaker-inbox.jsonl` `P0-MUST-FIX` proposal (`--emit-inbox`).
+- **Offline Pricing Datasets & `--enclave` Mode ([`engine/pricing-store.js`](./engine/pricing-store.js)):**
+  - Loads multi-provider LLM and cloud pricing 100% locally from `$CREW_CONFIG_DIR/datasets/litellm-model-pricing/` and `$CREW_CONFIG_DIR/datasets/cloud-pricing/` with fail-closed SHA-256 verification, `O_NOFOLLOW` path containment, and compact built-in fallback catalogs (zero pricing tables in `skills/`, `agents/`, `rules/`, or `AGENTS.md`).
+  - Passing `--enclave` forbids outbound network I/O, blocks DuckDB `INSTALL`/`LOAD`/writable `ATTACH`/HTTP/S3 URIs, and fails closed on external MCP connectors for `CMMC` / `FinSec` / `HIPAA` workspaces.
+- **Read-Only Analytics & Billing MCP Connectors ([`connectors/mcp-templates.js`](./connectors/mcp-templates.js), [`connectors/templates/`](./connectors/templates/)):**
+  - Declarative read-only templates for **PostHog** ([`posthog.json`](./connectors/templates/posthog.json)), **Amplitude** ([`amplitude.json`](./connectors/templates/amplitude.json)), **Mixpanel** ([`mixpanel.json`](./connectors/templates/mixpanel.json)), **Stripe Billing** ([`stripe-billing.json`](./connectors/templates/stripe-billing.json)), and **Postgres / BigQuery** ([`sql-warehouse.json`](./connectors/templates/sql-warehouse.json)).
+  - Enforces `INV-16` env-var-only auth (zero embedded credentials), single-statement `SELECT`/`WITH ... SELECT` + `LIMIT <= 500` SQL guards (`--check-sql`), `<= 8 KiB` payloads fenced in `<untrusted_external_human_data>`, and `--enclave` fail-closed blocking.
+- **Persona Tooling Discovery & Local CLI Installer ([`crew-persona.json`](./crew-persona.json), [`scripts/install-tools.js`](./scripts/install-tools.js), [`hooks/tooling.js`](./hooks/tooling.js)):**
+  - [`crew-persona.json`](./crew-persona.json) declares repo-relative `"tooling"` discovery metadata (`engine`, `trackAuditor`, `toolInstaller`, `connectorsDir`, `datasets`, `foundryBuiltins`) — validated by [`scripts/install-all.js`](./scripts/install-all.js) and stripped alongside `installerTargets` on drop-in registry write for Rust `#[serde(deny_unknown_fields)]` compatibility.
+  - [`scripts/install-tools.js`](./scripts/install-tools.js) (`npm run check:tools` / `npm run install:tools`) inspects or installs optional local CLIs (`duckdb`, `jq`, `uv`, `scipy`, `statsmodels`) only on explicit invocation (`--check`, `--dry-run`, `--category`, `--tools`, `--no-sudo`, `--json`) using `shell: false` and scrubbed env vars. [`hooks/tooling.js`](./hooks/tooling.js) provides shared tri-state (`auto|enabled|disabled`) SlopTimize / RustyGraphify policy resolution with 0-byte standby parity.
+
+```bash
+# Run deterministic Gate 1, Gate 2, Gate 3 & connector checks locally ($0.00/token)
+node engine/track-audit.js scan-code src/
+node engine/stats-margin.js power-srm --control-n 5000 --control-conv 500 --treatment-n 5000 --treatment-conv 575 --p0 0.10 --mde 0.15 --looks 2/4
+node engine/stats-margin.js cogs --model claude-sonnet-4-6 --fresh-input 80000 --cache-write 20000 --output 12000 --revenue 2.50 --margin-floor 70 --enclave
+node engine/stats-margin.js bench-audit --input bench.json --spark-delta
+node connectors/mcp-templates.js --list --json
+node scripts/install-tools.js --check --json
+```
+
+---
+
 ## Quick Install & Multi-Harness Setup
 
 MeasureUp installs with zero external dependencies across all **9 AI coding harnesses** and registers its §4.5 drop-in descriptor in `$CREW_CONFIG_DIR/registry/`. See [`INSTALL.md`](./INSTALL.md) for full details, flags, and environment variables.
@@ -217,10 +252,11 @@ Cost/Margin: margin=83.97% (floor 70.0%), $/Ship=$0.42, VV/$=2.34, localControlP
 
 ## Verification, Testing & Safety Guarantees
 
-- **Zero-Dependency Test Suite:** Run `npm test` (`node --test test/*.test.js`) to execute **61 tests across 10 test files** using only Node.js `>= 18` built-ins (zero runtime or dev dependencies).
+- **Zero-Dependency Test Suite:** Run `npm test` (`node --test test/*.test.js`) to execute **116 tests across 15 test files** using only Node.js `>= 18` built-ins (zero runtime or dev dependencies), covering hooks, memory, hardening, local engines ([`test/stats-margin.test.js`](./test/stats-margin.test.js), [`test/track-audit.test.js`](./test/track-audit.test.js)), MCP connectors ([`test/mcp-connectors.test.js`](./test/mcp-connectors.test.js)), local CLI installer ([`test/install-tools.test.js`](./test/install-tools.test.js)), and automated context-budget/standby-zero/safety guardrails ([`test/context-budget.test.js`](./test/context-budget.test.js)).
+- **Context-Budget & Standby-Zero Guardrails ([`test/context-budget.test.js`](./test/context-budget.test.js)):** Automatically enforces single-line `description <= 140` UTF-8 bytes and `disable-model-invocation: true` across all `skills/*/SKILL.md` (with sibling `agents/openai.yaml` `allow_implicit_invocation: false`), strict `<= 24 KiB` file caps and zero inline dataset blobs across `skills/`, `agents/`, `rules/`, and `AGENTS.md`, `0`-byte standby hook output, repo-relative `crew-persona.json` `"tooling"` validation, `shell: false` env-scrubbed tool installation, and zero hardcoded local home directory paths.
 - **Cross-Platform CI & Pack Verification ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)):** Runs `npm test`, installer `--dry-run --json` 9-harness smoke checks, and `npm pack --dry-run --json` allowlist verification across **5 jobs** (**Ubuntu, macOS, and Windows on Node 22**, plus **Ubuntu on Node 18 and 20**).
 - **Filesystem Hardening ([`lib/fs-safe.js`](./lib/fs-safe.js)):** Enforces `O_NOFOLLOW` bounded reads, ancestor and tree symlink rejection (`assertNoAncestorSymlinks`, `assertNoSymlinksInTree`), plain-object JSON checks, and atomic sibling-temp writes (`O_CREAT | O_EXCL | O_NOFOLLOW` + rename).
-- **Installer Hardening ([`scripts/install-all.js`](./scripts/install-all.js)):** Strictly `shell: false` everywhere with scrubbed child env vars, `RT-GATE-10` `.cmd` shim resolution with `realpathSync` containment (rejecting `.ps1`, control chars, metacharacters, and trailing dots/spaces), strict TOML mergers (`mergeGrokEnabledPluginsToml` + Codex `config.toml`), superseded cache pruning, and per-harness failure isolation (`runHarnessIsolated`).
+- **Installer Hardening ([`scripts/install-all.js`](./scripts/install-all.js), [`scripts/install-tools.js`](./scripts/install-tools.js), [`hooks/tooling.js`](./hooks/tooling.js)):** Strictly `shell: false` everywhere with scrubbed child env vars (zero `curl | sh` / `wget | sh`), `RT-GATE-10` `.cmd` shim resolution with `realpathSync` containment (rejecting `.ps1`, control chars, metacharacters, and trailing dots/spaces), strict TOML mergers (`mergeGrokEnabledPluginsToml` + Codex `config.toml`), superseded cache pruning, per-harness failure isolation (`runHarnessIsolated`), and tri-state tooling policy parity via [`hooks/tooling.js`](./hooks/tooling.js).
 - **`RT-GATE-01` Multi-View Decoding ([`hooks/guard.js`](./hooks/guard.js), [`hooks/ledger.js`](./hooks/ledger.js)):** Inspects **5 decoded views** — raw, NFKC/confusable-normalized + invisible-char-stripped, JSON/hex-escape decoded, URL percent-decoded, and Base64-decoded — so obfuscated secrets and PII/CUI/PHI/PAN fail closed.
 
 ---
