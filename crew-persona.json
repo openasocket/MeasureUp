@@ -41,5 +41,14 @@
     "flag": "--harness",
     "format": "csv",
     "harnesses": ["claude", "codex", "copilot", "grok", "antigravity", "gemini", "pi", "opencode", "cursor"]
+  },
+  "tooling": {
+    "schemaVersion": 1,
+    "engine": "engine/stats-margin.js",
+    "trackAuditor": "engine/track-audit.js",
+    "toolInstaller": "scripts/install-tools.js",
+    "connectorsDir": "connectors/templates",
+    "datasets": ["litellm-model-pricing", "cloud-pricing"],
+    "foundryBuiltins": ["ab_power_srm_calc"]
   }
 }

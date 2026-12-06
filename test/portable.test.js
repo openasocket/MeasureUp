@@ -706,6 +706,39 @@ test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic regi
     format: 'csv',
     harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
   });
+  assert.deepStrictEqual(manifest.tooling, {
+    schemaVersion: 1,
+    engine: 'engine/stats-margin.js',
+    trackAuditor: 'engine/track-audit.js',
+    toolInstaller: 'scripts/install-tools.js',
+    connectorsDir: 'connectors/templates',
+    datasets: ['litellm-model-pricing', 'cloud-pricing'],
+    foundryBuiltins: ['ab_power_srm_calc'],
+  });
+
+  // Verify every declared tooling path is strictly repo-relative and exists inside ROOT
+  for (const [key, expectedKind] of [
+    ['engine', 'file'],
+    ['trackAuditor', 'file'],
+    ['toolInstaller', 'file'],
+    ['connectorsDir', 'dir'],
+  ]) {
+    const rel = manifest.tooling[key];
+    assert.equal(typeof rel, 'string', `tooling.${key} must be a string`);
+    assert.equal(rel.startsWith('/'), false, `tooling.${key} must not start with /`);
+    assert.equal(rel.includes('..'), false, `tooling.${key} must not contain ..`);
+    assert.equal(rel.includes('://'), false, `tooling.${key} must not contain a URL`);
+    const absTarget = path.resolve(ROOT, rel);
+    const relFromRoot = path.relative(ROOT, absTarget);
+    assert.ok(relFromRoot && !relFromRoot.startsWith('..') && !path.isAbsolute(relFromRoot));
+    const st = fs.lstatSync(absTarget);
+    assert.equal(st.isSymbolicLink(), false, `tooling.${key} must not be a symlink`);
+    if (expectedKind === 'file') {
+      assert.equal(st.isFile(), true, `tooling.${key} must exist as a regular file (${rel})`);
+    } else {
+      assert.equal(st.isDirectory(), true, `tooling.${key} must exist as a directory (${rel})`);
+    }
+  }
 
   const actualSkillDirs = fs
     .readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
@@ -714,6 +747,10 @@ test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic regi
     .sort();
   assert.deepStrictEqual([...manifest.skills].sort(), actualSkillDirs);
   assert.ok(installer.SYNC_ITEMS.includes('crew-persona.json'));
+  assert.ok(installer.SYNC_ITEMS.includes('engine'));
+  assert.ok(installer.SYNC_ITEMS.includes('connectors'));
+  assert.ok(installer.SYNC_ITEMS.includes('hooks'));
+  assert.equal(fs.existsSync(path.join(ROOT, 'hooks', 'tooling.js')), true);
 
   const validated = installer.readAndValidatePersonaManifest(ROOT);
   assert.deepStrictEqual(validated, manifest);
@@ -763,16 +800,60 @@ test('§4.5: crew-persona.json exact schema & scripts/install-all.js atomic regi
     // Sibling descriptor left completely untouched
     assert.equal(fs.readFileSync(siblingPath, 'utf8'), siblingSeed);
 
-    // Drop-in descriptor matches crew-persona.json with installerTargets stripped (Rust deny_unknown_fields compatibility)
+    // Drop-in descriptor matches crew-persona.json with installerTargets & tooling stripped (Rust deny_unknown_fields compatibility)
     const writtenDesc = JSON.parse(fs.readFileSync(expectedDescPath, 'utf8'));
     assert.equal(
       Object.prototype.hasOwnProperty.call(writtenDesc, 'installerTargets'),
       false,
       'drop-in registry descriptor must strip installerTargets for Rust #[serde(deny_unknown_fields)]'
     );
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(writtenDesc, 'tooling'),
+      false,
+      'drop-in registry descriptor must strip tooling for Rust #[serde(deny_unknown_fields)]'
+    );
     const expectedDesc = { ...manifest };
     delete expectedDesc.installerTargets;
+    delete expectedDesc.tooling;
     assert.deepStrictEqual(writtenDesc, expectedDesc);
+
+    // readAndValidatePersonaManifest rejects unsafe or missing manifest.tooling entries
+    const badRoot = path.join(tmp, 'bad-manifest-root');
+    fs.mkdirSync(path.join(badRoot, 'engine'), { recursive: true });
+    fs.mkdirSync(path.join(badRoot, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(badRoot, 'connectors', 'templates'), { recursive: true });
+    fs.writeFileSync(path.join(badRoot, 'engine', 'stats-margin.js'), '// ok\n', 'utf8');
+    fs.writeFileSync(path.join(badRoot, 'engine', 'track-audit.js'), '// ok\n', 'utf8');
+    fs.writeFileSync(path.join(badRoot, 'scripts', 'install-tools.js'), '// ok\n', 'utf8');
+
+    const writeBadManifest = (toolingOverride) => {
+      const copy = { ...manifest, tooling: toolingOverride };
+      fs.writeFileSync(path.join(badRoot, 'crew-persona.json'), JSON.stringify(copy, null, 2), 'utf8');
+    };
+
+    // Valid baseline passes
+    writeBadManifest(manifest.tooling);
+    assert.deepStrictEqual(installer.readAndValidatePersonaManifest(badRoot).tooling, manifest.tooling);
+
+    // Absolute path rejected
+    writeBadManifest({ ...manifest.tooling, engine: '/etc/passwd' });
+    assert.throws(() => installer.readAndValidatePersonaManifest(badRoot), /Invalid crew-persona\.json/);
+
+    // Parent traversal (..) rejected
+    writeBadManifest({ ...manifest.tooling, trackAuditor: '../engine/track-audit.js' });
+    assert.throws(() => installer.readAndValidatePersonaManifest(badRoot), /Invalid crew-persona\.json/);
+
+    // Missing repo file rejected
+    writeBadManifest({ ...manifest.tooling, toolInstaller: 'scripts/does-not-exist.js' });
+    assert.throws(() => installer.readAndValidatePersonaManifest(badRoot), /missing repo path/);
+
+    // Non-string entries rejected (path field & identifier array entries)
+    writeBadManifest({ ...manifest.tooling, engine: 42 });
+    assert.throws(() => installer.readAndValidatePersonaManifest(badRoot), /Invalid crew-persona\.json/);
+    writeBadManifest({ ...manifest.tooling, datasets: ['litellm-model-pricing', 99] });
+    assert.throws(() => installer.readAndValidatePersonaManifest(badRoot), /Invalid crew-persona\.json/);
+    writeBadManifest({ ...manifest.tooling, foundryBuiltins: [null] });
+    assert.throws(() => installer.readAndValidatePersonaManifest(badRoot), /Invalid crew-persona\.json/);
 
     // Presence JSONL is LF-only, < 4096 bytes, valid JSON with all required §4.5 fields
     const presenceRaw = fs.readFileSync(expectedPresencePath, 'utf8');

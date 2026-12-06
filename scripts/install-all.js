@@ -85,6 +85,8 @@ const SYNC_ITEMS = [
   'skills',
   'hooks',
   'lib',
+  'engine',
+  'connectors',
   'sparks',
   'assets',
   'favicon.ico',
@@ -97,6 +99,7 @@ const MAX_PRESENCE_LINE_BYTES = 4096;
 const MAX_REGISTRY_BYTES = 1024 * 1024;
 const MAX_SHIM_BYTES = 16384;
 const SAFE_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/;
+const TOOLING_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const VALID_TOOLING_MODES = new Set(['auto', 'enabled', 'disabled']);
 const CANONICAL_HARNESS_IDS = [
   'claude',
@@ -617,8 +620,96 @@ function readAndValidatePersonaManifest(rootDir = ROOT) {
       );
     }
   }
+  if (manifest.tooling !== undefined) {
+    validatePersonaTooling(manifest.tooling, rootDir);
+  }
 
   return manifest;
+}
+
+function validatePersonaToolingPath(relPath, fieldName, rootDir, expectedKind = 'file') {
+  if (typeof relPath !== 'string' || !relPath.trim() || relPath !== relPath.trim()) {
+    throw new Error(`Invalid crew-persona.json: tooling.${fieldName} must be a non-empty relative path string`);
+  }
+  if (
+    CONTROL_CHAR_RE.test(relPath) ||
+    relPath.includes('\\') ||
+    relPath.includes('://') ||
+    relPath.startsWith('/') ||
+    relPath.startsWith('~') ||
+    /^[A-Za-z]:/.test(relPath) ||
+    path.isAbsolute(relPath)
+  ) {
+    throw new Error(
+      `Invalid crew-persona.json: tooling.${fieldName} must be a repo-relative path without absolute prefixes or URLs`
+    );
+  }
+  const segments = relPath.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    throw new Error(
+      `Invalid crew-persona.json: tooling.${fieldName} must not contain "..", ".", or empty path segments`
+    );
+  }
+  const absRoot = path.resolve(rootDir);
+  const candidate = path.resolve(absRoot, relPath);
+  const lexicalRel = path.relative(absRoot, candidate);
+  if (!lexicalRel || lexicalRel.startsWith('..') || path.isAbsolute(lexicalRel)) {
+    throw new Error(`Invalid crew-persona.json: tooling.${fieldName} escapes repository root`);
+  }
+  assertNoAncestorSymlinks(candidate, `crew-persona.json tooling.${fieldName}`, absRoot);
+  const st = assertNotSymlinkIfExists(candidate, `crew-persona.json tooling.${fieldName}`);
+  if (!st) {
+    throw new Error(
+      `Invalid crew-persona.json: tooling.${fieldName} references missing repo path "${relPath}"`
+    );
+  }
+  if (expectedKind === 'file' && !st.isFile()) {
+    throw new Error(
+      `Invalid crew-persona.json: tooling.${fieldName} must reference an existing file ("${relPath}")`
+    );
+  }
+  if (expectedKind === 'dir' && !st.isDirectory()) {
+    throw new Error(
+      `Invalid crew-persona.json: tooling.${fieldName} must reference an existing directory ("${relPath}")`
+    );
+  }
+  const realRoot = fs.realpathSync(absRoot);
+  const realTarget = fs.realpathSync(candidate);
+  const realRel = path.relative(realRoot, realTarget);
+  if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
+    throw new Error(`Invalid crew-persona.json: tooling.${fieldName} resolves outside repository root`);
+  }
+}
+
+function validatePersonaTooling(tooling, rootDir) {
+  if (!isPlainObject(tooling) || tooling.schemaVersion !== 1) {
+    throw new Error('Invalid crew-persona.json: tooling must be a plain object with schemaVersion 1');
+  }
+  validatePersonaToolingPath(tooling.engine, 'engine', rootDir, 'file');
+  validatePersonaToolingPath(tooling.trackAuditor, 'trackAuditor', rootDir, 'file');
+  validatePersonaToolingPath(tooling.toolInstaller, 'toolInstaller', rootDir, 'file');
+  validatePersonaToolingPath(tooling.connectorsDir, 'connectorsDir', rootDir, 'dir');
+
+  for (const arrayField of ['datasets', 'foundryBuiltins']) {
+    const arr = tooling[arrayField];
+    if (
+      !Array.isArray(arr) ||
+      !arr.every(
+        (entry) =>
+          typeof entry === 'string' &&
+          entry.length > 0 &&
+          entry === entry.trim() &&
+          !entry.includes('..') &&
+          !entry.includes('/') &&
+          !entry.includes('\\') &&
+          TOOLING_ID_RE.test(entry)
+      )
+    ) {
+      throw new Error(
+        `Invalid crew-persona.json: tooling.${arrayField} must be an array of safe non-empty string identifiers`
+      );
+    }
+  }
 }
 
 /**
@@ -660,6 +751,7 @@ function registerPersonaPresence(options = {}) {
 
   const descriptor = { ...manifest };
   delete descriptor.installerTargets;
+  delete descriptor.tooling;
   const serializedDescriptor = JSON.stringify(descriptor, null, 2) + '\n';
   if (Buffer.byteLength(serializedDescriptor, 'utf8') > MAX_DESCRIPTOR_BYTES) {
     throw new Error(`Persona descriptor exceeds ${MAX_DESCRIPTOR_BYTES} bytes`);
