@@ -1181,3 +1181,86 @@ test('bench-audit: fails closed on Security < 100%, $/Ship > +15%, INV-LLM-07 ro
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// ===========================================================================
+// 6. Phase 2 verifier hardening regressions (SQL guard, UTF-8 8 KiB cap, sibling stores)
+// ===========================================================================
+
+test('stats-margin hardening: SQL guard blocks SET/PRAGMA/CALL, CREATE SECRET, spoofed ATTACH, non-literal COPY TO & URI concat', () => {
+  const tmp = makeTempDir('mu-sql-hardening-');
+  try {
+    const blockedQueries = [
+      ["SET autoinstall_known_extensions = true; SELECT 1;", 'E_SQL_GUARD_DIRECTIVE'],
+      ["SELECT 1; PRAGMA enable_external_access;", 'E_SQL_GUARD_DIRECTIVE'],
+      ["CALL pragma_database_list();", 'E_SQL_GUARD_DIRECTIVE'],
+      ["RESET allow_community_extensions;", 'E_SQL_GUARD_DIRECTIVE'],
+      ["CREATE PERSISTENT SECRET s (TYPE S3, KEY_ID 'k', SECRET 's');", 'E_SQL_GUARD_WRITE'],
+      ["ATTACH '/tmp/READ_ONLY.db' AS spoofed;", 'E_SQL_GUARD_ATTACH'],
+      ["ATTACH '/tmp/x.db' AS rw (READ_WRITE);", 'E_SQL_GUARD_ATTACH'],
+      ["COPY (SELECT 1) TO ('/tmp/exfil.csv');", 'E_SQL_GUARD_COPY'],
+      ["COPY (SELECT 1) TO '/tmp' || '/exfil.csv';", 'E_SQL_GUARD_COPY'],
+      ["SELECT * FROM read_csv('https' || '://evil.example/data.csv');", 'E_ENCLAVE_NETWORK'],
+      ["SELECT * FROM read_csv(concat('http', 's:', '//evil.example/data.csv'));", 'E_ENCLAVE_NETWORK'],
+    ];
+
+    for (const [sql, expectedCode] of blockedQueries) {
+      assert.throws(
+        () => statsMargin.validateDuckDbSql(sql, { enclave: true, cwd: tmp }),
+        (err) => err && err.code === expectedCode,
+        `expected ${expectedCode} for SQL: ${sql}`
+      );
+    }
+
+    // Valid read-only ATTACH and literal .local/ COPY TO continue to pass
+    assert.equal(
+      statsMargin.validateDuckDbSql(
+        "ATTACH '/tmp/crew.sqlite' AS crew_ro (TYPE sqlite, READ_ONLY); SELECT 1;",
+        { enclave: true, cwd: tmp }
+      ),
+      true
+    );
+    assert.equal(
+      statsMargin.validateDuckDbSql("COPY (SELECT 1) TO '.local/out.csv' (HEADER);", {
+        enclave: true,
+        cwd: tmp,
+      }),
+      true
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('stats-margin hardening: UTF-8 stdout/stderr strictly <= 8192 bytes (incl. LF) with valid JSON & sibling store --out blocked', () => {
+  const tmp = makeTempDir('mu-cap-hardening-');
+  try {
+    const env = makeIsolatedEnv(tmp);
+
+    // Multi-byte UTF-8 extreme payload must never exceed byte cap or emit malformed JSON
+    const hugeUtf8 = '🚀'.repeat(4000);
+    const bounded = statsMargin.formatBoundedJson(
+      { ok: false, command: hugeUtf8, artifactPath: hugeUtf8, blob: hugeUtf8 },
+      statsMargin.MAX_STDOUT_JSON_BYTES - 1
+    );
+    assert.ok(Buffer.byteLength(bounded, 'utf8') <= statsMargin.MAX_STDOUT_JSON_BYTES - 1);
+    const parsedBounded = JSON.parse(bounded);
+    assert.equal(parsedBounded.truncated, true);
+
+    // CLI error path with long UTF-8 unknown subcommand must stay strictly <= 8192 bytes incl. LF
+    const longCmdRes = runStatsMarginSubprocess([hugeUtf8], { cwd: tmp, env });
+    assert.equal(longCmdRes.status, 1);
+    assert.ok(Buffer.byteLength(longCmdRes.stderr, 'utf8') <= 8192);
+    assert.equal(JSON.parse(longCmdRes.stderr).ok, false);
+
+    // Protected sibling Crew stores & .rainmaker-inbox.jsonl must be blocked for --out
+    for (const forbidden of ['.rainmaker-inbox.jsonl', '.headhoncho.json', '.dealmaker.json', '.ai-audit/x.csv']) {
+      assert.throws(
+        () => statsMargin.resolveContainedOutputPath(forbidden, tmp),
+        (err) => err && err.code === 'E_PROTECTED_PATH',
+        `expected E_PROTECTED_PATH for --out ${forbidden}`
+      );
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

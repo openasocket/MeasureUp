@@ -49,6 +49,7 @@ const {
   appendInboxProposal,
   formatCrewPushback,
 } = require('../hooks/ledger');
+const { CREW_STORE_FILES } = require('../hooks/ensemble');
 
 const MAX_STDOUT_JSON_BYTES = 8192;
 const MAX_EVENTS_LINES = 10000;
@@ -92,11 +93,9 @@ const FORBIDDEN_OUTPUT_SEGMENTS = Object.freeze(
   new Set([
     '.ai-audit',
     '.git',
-    '.measureup.json',
     '.crew.json',
-    '.rainmaker.json',
-    '.neckbeard.json',
     RAINMAKER_INBOX_FILE,
+    ...Object.values(CREW_STORE_FILES),
   ])
 );
 
@@ -745,18 +744,48 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     }
   }
 
-  // Guaranteed minimal fallback under cap
+  const truncateUtf8 = (str, limit) => {
+    const s = String(str ?? '');
+    if (Buffer.byteLength(s, 'utf8') <= limit) return s;
+    let out = '';
+    let bytes = 0;
+    for (const ch of s) {
+      const b = Buffer.byteLength(ch, 'utf8');
+      if (bytes + b > limit) break;
+      out += ch;
+      bytes += b;
+    }
+    return out;
+  };
+
+  // Guaranteed valid-JSON minimal fallback strictly <= cap UTF-8 bytes
   const minimal = {
     ok: working.ok !== false,
-    command: working.command || 'track-audit',
-    gate: working.gate || null,
+    command: truncateUtf8(scrubStringValue(String(working.command || 'track-audit'), 64) || 'track-audit', 64),
+    gate: working.gate ? truncateUtf8(scrubStringValue(String(working.gate), 64) || '', 64) || null : null,
     passed: working.passed === true,
     safeGateNonOverridable: working.safeGateNonOverridable === true,
     truncated: true,
-    artifactPath: working.artifactPath || null,
+    artifactPath: working.artifactPath
+      ? truncateUtf8(scrubStringValue(String(working.artifactPath), 160) || '', 160) || null
+      : null,
     byteCap: cap,
   };
-  return JSON.stringify(minimal).slice(0, cap);
+  let minJson = JSON.stringify(minimal);
+  if (Buffer.byteLength(minJson, 'utf8') <= cap) {
+    return minJson;
+  }
+  delete minimal.artifactPath;
+  minJson = JSON.stringify(minimal);
+  if (Buffer.byteLength(minJson, 'utf8') <= cap) {
+    return minJson;
+  }
+  return JSON.stringify({
+    ok: working.ok !== false,
+    passed: working.passed === true,
+    safeGateNonOverridable: working.safeGateNonOverridable === true,
+    truncated: true,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1703,16 +1732,16 @@ function serializeScanCodeFindingsCsv(findings) {
   for (const f of findings) {
     rows.push(
       [
-        f.file || '',
+        scrubStringValue(f.file || '', 240),
         f.line || '',
-        f.emitter || '',
-        f.eventName || '',
+        scrubStringValue(f.emitter || '', 64),
+        scrubStringValue(f.eventName || '', 120),
         f.code || '',
         f.severity || '',
         f.category || '',
         f.hardBlock ? 'true' : 'false',
         f.leakType || '',
-        f.field || '',
+        scrubStringValue(f.field || '', 120),
         scrubStringValue(f.message || '', 240),
       ]
         .map(escapeCsvCell)
@@ -1933,9 +1962,10 @@ function walkEventForLeaks(node, pathPrefix, onLeak, depth = 0) {
 
   if (typeof node === 'object') {
     for (const [key, val] of Object.entries(node)) {
-      const safeKey = findSensitiveViolation(key) ? '[redacted-key]' : sanitizeText(key, 64);
+      const keyValLeak = detectSensitiveLeak(key);
+      const safeKey = keyValLeak ? '[redacted-key]' : sanitizeText(key, 64);
       const nextPath = pathPrefix ? `${pathPrefix}.${safeKey}` : safeKey;
-      const keyLeak = detectSensitiveKey(key);
+      const keyLeak = detectSensitiveKey(key) || keyValLeak;
       if (keyLeak) {
         onLeak({
           code: 'sensitive_property_key',
@@ -1955,13 +1985,13 @@ function serializeAuditEventsFindingsCsv(findings) {
     rows.push(
       [
         f.line || '',
-        f.eventName || '',
+        scrubStringValue(f.eventName || '', 120),
         f.code || '',
         f.severity || '',
         f.category || '',
         f.hardBlock ? 'true' : 'false',
         f.leakType || '',
-        f.field || '',
+        scrubStringValue(f.field || '', 120),
         scrubStringValue(f.message || '', 240),
       ]
         .map(escapeCsvCell)
@@ -2080,6 +2110,22 @@ function runAuditEvents(params = {}, opts = {}) {
         field: null,
         message: `Line ${lineNo} must be a JSON object.`,
       });
+      // Fail-closed: scan non-object JSON line (e.g. array/string literal) for PII/CUI/PHI/PAN/secrets
+      const nonObjLeak = detectSensitiveLeak(raw);
+      if (nonObjLeak) {
+        leakTypes.add(nonObjLeak);
+        findings.push({
+          line: lineNo,
+          eventName: null,
+          code: 'sensitive_event_value',
+          severity: 'critical',
+          category: 'privacy',
+          hardBlock: true,
+          leakType: nonObjLeak,
+          field: '$raw',
+          message: `Detected ${nonObjLeak} inside non-object JSONL line ${lineNo} [REDACTED].`,
+        });
+      }
       continue;
     }
 
@@ -2528,7 +2574,7 @@ function runCli(argv = process.argv.slice(2), opts = {}) {
   } catch (err) {
     const errPayload = {
       ok: false,
-      command: command || 'track-audit',
+      command: scrubStringValue(String(command || 'track-audit'), 64) || 'track-audit',
       code: (err && err.code) || 'E_TRACK_AUDIT',
       error: scrubStringValue(err && err.message ? err.message : String(err), 320) || 'Track audit error',
     };

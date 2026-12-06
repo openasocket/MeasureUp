@@ -49,6 +49,7 @@ const {
   resolveCrewConfigDir,
 } = require('../lib/fs-safe');
 const {
+  RAINMAKER_INBOX_FILE,
   erfc,
   normalQuantile,
   computeMedianIqr,
@@ -62,6 +63,7 @@ const {
   findSensitiveViolation,
   sanitizeText,
 } = require('../hooks/ledger');
+const { CREW_STORE_FILES } = require('../hooks/ensemble');
 const { findExecutableOnPath } = require('../hooks/tooling');
 const {
   scrubChildEnv,
@@ -83,7 +85,13 @@ const PS1_EXT_RE = /\.ps1[\s.]*$/i;
 const UNSAFE_BIN_RE = /["\x00-\x1f\x7f%!&|;<>^`$\r\n]/;
 
 const FORBIDDEN_OUTPUT_SEGMENTS = Object.freeze(
-  new Set(['.ai-audit', '.git', '.measureup.json', '.crew.json', '.rainmaker.json', '.neckbeard.json'])
+  new Set([
+    '.ai-audit',
+    '.git',
+    '.crew.json',
+    RAINMAKER_INBOX_FILE,
+    ...Object.values(CREW_STORE_FILES),
+  ])
 );
 
 const REMOTE_URI_RE = /\b(?:https?|s3|gs|az|abfss|r2|hf|ftp|ftps):\/\//i;
@@ -496,17 +504,48 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     }
   }
 
-  // Guaranteed minimal fallback under cap.
+function truncateUtf8(str, maxBytes) {
+  const s = String(str ?? '');
+  if (Buffer.byteLength(s, 'utf8') <= maxBytes) return s;
+  let out = '';
+  let bytes = 0;
+  for (const ch of s) {
+    const b = Buffer.byteLength(ch, 'utf8');
+    if (bytes + b > maxBytes) break;
+    out += ch;
+    bytes += b;
+  }
+  return out;
+}
+
+  // Guaranteed valid-JSON minimal fallback strictly <= cap UTF-8 bytes.
+  const safeCommand = truncateUtf8(sanitizeText(String(working.command || 'unknown'), 64) || 'unknown', 64);
+  const safeGate = working.gate ? truncateUtf8(sanitizeText(String(working.gate), 64) || '', 64) || null : null;
+  const safeVerdict = working.verdict
+    ? truncateUtf8(sanitizeText(String(working.verdict), 64) || '', 64) || null
+    : null;
+  const safeArtifactPath = working.artifactPath
+    ? truncateUtf8(sanitizeText(String(working.artifactPath), 160) || '', 160) || null
+    : null;
   const minimal = {
     ok: working.ok !== false,
-    command: working.command || 'unknown',
-    gate: working.gate || null,
-    verdict: working.verdict || null,
+    command: safeCommand,
+    gate: safeGate,
+    verdict: safeVerdict,
     truncated: true,
-    artifactPath: working.artifactPath || null,
+    artifactPath: safeArtifactPath,
     byteCap: cap,
   };
-  return JSON.stringify(minimal).slice(0, cap);
+  let minJson = JSON.stringify(minimal);
+  if (Buffer.byteLength(minJson, 'utf8') <= cap) {
+    return minJson;
+  }
+  delete minimal.artifactPath;
+  minJson = JSON.stringify(minimal);
+  if (Buffer.byteLength(minJson, 'utf8') <= cap) {
+    return minJson;
+  }
+  return JSON.stringify({ ok: working.ok !== false, truncated: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -555,9 +594,21 @@ function validateDuckDbSql(sql, opts = {}) {
     throw err;
   }
 
-  // 2. Enclave mode: forbid all remote URIs and remote extension names
+  // 1b. Always forbid session/config mutations & procedure calls (prevents overriding extension locks)
+  if (/(?:^|;)\s*(?:SET|RESET|PRAGMA|CALL)\b/i.test(stripped)) {
+    const err = new Error('SQL guard blocked forbidden SET/RESET/PRAGMA/CALL directive');
+    err.code = 'E_SQL_GUARD_DIRECTIVE';
+    throw err;
+  }
+
+  // 2. Enclave mode: forbid all remote URIs, URI assembly tricks, and remote extension names
   if (enclave) {
-    if (REMOTE_URI_RE.test(sql) || REMOTE_URI_RE.test(stripped)) {
+    if (
+      REMOTE_URI_RE.test(sql) ||
+      REMOTE_URI_RE.test(stripped) ||
+      sql.includes('://') ||
+      stripped.includes('://')
+    ) {
       const err = new Error('Enclave SQL guard blocked remote URI (http/https/s3/gs/az/r2/hf/ftp)');
       err.code = 'E_ENCLAVE_NETWORK';
       throw err;
@@ -567,11 +618,20 @@ function validateDuckDbSql(sql, opts = {}) {
       err.code = 'E_ENCLAVE_NETWORK';
       throw err;
     }
+    if (
+      /\b(?:read_(?:csv|csv_auto|parquet|json|json_auto|ndjson|ndjson_auto|text|blob)|(?:csv|parquet|json)_scan|glob)\s*\([^)]*(?:\|\||\b(?:concat|concat_ws|printf|format)\s*\()/i.test(
+        stripped
+      )
+    ) {
+      const err = new Error('Enclave SQL guard blocked dynamic expression in external file reader');
+      err.code = 'E_ENCLAVE_NETWORK';
+      throw err;
+    }
   }
 
-  // 3. Reject write DDL/DML statements
+  // 3. Reject write DDL/DML statements (including CREATE/DROP SECRET)
   if (
-    /\b(?:INSERT\s+INTO|UPDATE\s+\w|DELETE\s+FROM|DROP\s+(?:TABLE|VIEW|SCHEMA|DATABASE|MACRO)|ALTER\s+TABLE|TRUNCATE\s+TABLE|EXPORT\s+DATABASE|IMPORT\s+DATABASE|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\b/i.test(
+    /\b(?:INSERT\s+INTO|UPDATE\s+\w|DELETE\s+FROM|DROP\s+(?:(?:TEMP|TEMPORARY|PERSISTENT)\s+)?(?:TABLE|VIEW|SCHEMA|DATABASE|MACRO|SECRET|INDEX|SEQUENCE)|ALTER\s+TABLE|TRUNCATE\s+TABLE|EXPORT\s+DATABASE|IMPORT\s+DATABASE|CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP|TEMPORARY|PERSISTENT)\s+)?(?:TABLE|VIEW|SCHEMA|SECRET|INDEX|SEQUENCE))\b/i.test(
       stripped
     )
   ) {
@@ -580,42 +640,72 @@ function validateDuckDbSql(sql, opts = {}) {
     throw err;
   }
 
-  // 4. Reject ATTACH unless explicitly READ_ONLY (and never remote URI)
+  // 4. Reject ATTACH unless explicitly READ_ONLY in parenthesized options (never spoofable via filename)
   const attachRe = /\bATTACH\b([^;]*)/gi;
   let attachMatch;
   while ((attachMatch = attachRe.exec(stripped)) !== null) {
     const clause = attachMatch[1] || '';
-    if (REMOTE_URI_RE.test(clause)) {
-      const err = new Error('SQL guard blocked ATTACH with remote URI');
+    if (REMOTE_URI_RE.test(clause) || clause.includes('://') || clause.includes('||')) {
+      const err = new Error('SQL guard blocked ATTACH with remote URI or dynamic expression');
       err.code = 'E_SQL_GUARD_ATTACH';
       throw err;
     }
-    if (!/\bREAD_ONLY\b/i.test(clause) || /\bREAD_ONLY\s*(?:=|\s)\s*(?:FALSE|0)\b/i.test(clause)) {
-      const err = new Error('SQL guard blocked writable ATTACH (READ_ONLY is required)');
+    const clauseNoStrings = clause.replace(/'(?:''|[^'])*'/g, "''").replace(/"(?:""|[^"])*"/g, '""');
+    const optionBlocks = [];
+    const optRe = /\(([^)]*)\)/g;
+    let optMatch;
+    while ((optMatch = optRe.exec(clauseNoStrings)) !== null) {
+      optionBlocks.push(optMatch[1] || '');
+    }
+    const hasReadOnly = optionBlocks.some(
+      (b) => /\bREAD_ONLY\b/i.test(b) && !/\bREAD_ONLY\s*(?:=|\s)\s*(?:FALSE|0)\b/i.test(b)
+    );
+    const hasWritableOpt = optionBlocks.some(
+      (b) => /\bREAD_ONLY\s*(?:=|\s)\s*(?:FALSE|0)\b/i.test(b) || /\bREAD_WRITE\b/i.test(b)
+    );
+    if (!hasReadOnly || hasWritableOpt) {
+      const err = new Error('SQL guard blocked writable ATTACH (explicit parenthesized READ_ONLY is required)');
       err.code = 'E_SQL_GUARD_ATTACH';
       throw err;
     }
   }
 
-  // 5. Reject COPY ... TO targeting anything outside `.local/` (or remote URI)
-  const copyToRe = /\bCOPY\b[\s\S]*?\bTO\s+(?:'([^']*)'|"([^"]*)")/gi;
-  let copyMatch;
-  while ((copyMatch = copyToRe.exec(stripped)) !== null) {
-    const target = (copyMatch[1] || copyMatch[2] || '').trim();
-    if (!target || REMOTE_URI_RE.test(target)) {
-      const err = new Error('SQL guard blocked COPY ... TO remote or empty target');
-      err.code = 'E_SQL_GUARD_COPY';
-      throw err;
+  // 5. Reject COPY ... TO unless target is a single quoted literal path strictly inside `.local/`
+  const copyStmtRe = /\bCOPY\b([^;]*)/gi;
+  let copyStmtMatch;
+  while ((copyStmtMatch = copyStmtRe.exec(stripped)) !== null) {
+    const clause = copyStmtMatch[1] || '';
+    if (/\bTO\b/i.test(clause)) {
+      const toSplit = clause.match(/[\s\S]*\bTO\b([\s\S]*)$/i);
+      const afterTo = toSplit ? toSplit[1] : '';
+      const literalMatch = afterTo.match(/^\s*(?:'([^']*)'|"([^"]*)")\s*(?:(?:WITH\s*)?\([^)]*\))?\s*$/i);
+      if (!literalMatch) {
+        const err = new Error('SQL guard blocked COPY ... TO with non-literal or dynamic target');
+        err.code = 'E_SQL_GUARD_COPY';
+        throw err;
+      }
+      const target = (literalMatch[1] ?? literalMatch[2] ?? '').trim();
+      if (!target || REMOTE_URI_RE.test(target) || target.includes('://')) {
+        const err = new Error('SQL guard blocked COPY ... TO remote or empty target');
+        err.code = 'E_SQL_GUARD_COPY';
+        throw err;
+      }
+      const resolvedTarget = path.isAbsolute(target) ? path.resolve(target) : path.resolve(cwd, target);
+      const rel = path.relative(allowedLocalDir, resolvedTarget);
+      if (!rel || rel === '.' || rel.startsWith('..') || path.isAbsolute(rel)) {
+        const err = new Error('SQL guard blocked COPY ... TO outside .local/ directory');
+        err.code = 'E_SQL_GUARD_COPY';
+        throw err;
+      }
+      assertNoAncestorSymlinks(resolvedTarget, 'COPY TO target', cwd);
+      assertNotSymlinkIfExists(resolvedTarget, 'COPY TO target');
+    } else if (/\bFROM\b/i.test(clause) && (enclave || REMOTE_URI_RE.test(clause))) {
+      if (REMOTE_URI_RE.test(clause) || clause.includes('://') || clause.includes('||')) {
+        const err = new Error('SQL guard blocked COPY ... FROM remote or dynamic target');
+        err.code = enclave ? 'E_ENCLAVE_NETWORK' : 'E_SQL_GUARD_COPY';
+        throw err;
+      }
     }
-    const resolvedTarget = path.isAbsolute(target) ? path.resolve(target) : path.resolve(cwd, target);
-    const rel = path.relative(allowedLocalDir, resolvedTarget);
-    if (!rel || rel === '.' || rel.startsWith('..') || path.isAbsolute(rel)) {
-      const err = new Error('SQL guard blocked COPY ... TO outside .local/ directory');
-      err.code = 'E_SQL_GUARD_COPY';
-      throw err;
-    }
-    assertNoAncestorSymlinks(resolvedTarget, 'COPY TO target', cwd);
-    assertNotSymlinkIfExists(resolvedTarget, 'COPY TO target');
   }
 
   return true;
@@ -647,7 +737,10 @@ function runDuckDbReadOnlyJson(sql, opts = {}) {
     return { ok: false, available: false, error: 'duckdb binary not found on PATH', rows: null };
   }
 
-  const preambleParts = ['SET autoinstall_known_extensions = false;'];
+  const preambleParts = [
+    'SET autoinstall_known_extensions = false;',
+    'SET autoload_known_extensions = false;',
+  ];
   if (enclave) {
     preambleParts.push('SET allow_community_extensions = false;');
   }
@@ -690,7 +783,7 @@ function runDuckDbReadOnlyJson(sql, opts = {}) {
     assertNotSymlinkIfExists(anchorPath, 'duckdb ro anchor');
     const initRes = execToolSafe(
       duckdbBin,
-      ['-no-init', '-no-agent', anchorPath, '-c', 'SET autoinstall_known_extensions = false; SELECT 1;'],
+      ['-no-init', '-no-agent', anchorPath, '-c', `${preambleParts.join(' ')} SELECT 1;`],
       { env: effectiveEnv, cwd, timeoutMs: options.timeoutMs || DEFAULT_CLI_TIMEOUT_MS, spawnFn: options.spawnFn }
     );
     if (initRes.ok) {
@@ -2947,21 +3040,22 @@ function runCli(argv = process.argv.slice(2), opts = {}) {
       throw new Error(`Unknown subcommand "${command}". Run with --help to see supported subcommands.`);
     }
 
-    const stdout = `${formatBoundedJson(result, MAX_STDOUT_JSON_BYTES)}\n`;
+    // Reserve 1 byte for trailing LF so total stdout byte length is strictly <= 8192 bytes.
+    const stdout = `${formatBoundedJson(result, MAX_STDOUT_JSON_BYTES - 1)}\n`;
     const gateFailed = result && (result.gate === 'FAIL' || result.gate === 'PUSHBACK' || result.passed === false);
     const exitCode = flags['fail-on-gate'] === true && gateFailed ? 2 : 0;
     return { exitCode, stdout, stderr: '' };
   } catch (err) {
     const errPayload = {
       ok: false,
-      command: command || 'unknown',
+      command: sanitizeText(String(command || 'unknown'), 64) || 'unknown',
       code: (err && err.code) || 'E_STATS_MARGIN',
       error: sanitizeText(err && err.message ? err.message : String(err), 320) || 'Engine error',
     };
     return {
       exitCode: 1,
       stdout: '',
-      stderr: `${formatBoundedJson(errPayload, MAX_STDOUT_JSON_BYTES)}\n`,
+      stderr: `${formatBoundedJson(errPayload, MAX_STDOUT_JSON_BYTES - 1)}\n`,
     };
   }
 }

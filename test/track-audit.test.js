@@ -453,8 +453,8 @@ test('track-audit: fails closed on symlinked inputs, path traversal, and protect
     assert.equal(travOut.status, 1);
     assert.equal(JSON.parse(travOut.stderr).code, 'E_PATH_ESCAPE');
 
-    // 4c. Protected workspace destinations (.ai-audit/, .measureup.json, .rainmaker-inbox.jsonl) refused for --out
-    for (const protectedTarget of ['.ai-audit/pwn.json', '.measureup.json', RAINMAKER_INBOX_FILE]) {
+    // 4c. Protected workspace destinations (.ai-audit/, .measureup.json, .rainmaker-inbox.jsonl, sibling Crew stores) refused for --out
+    for (const protectedTarget of ['.ai-audit/pwn.json', '.measureup.json', '.headhoncho.json', RAINMAKER_INBOX_FILE]) {
       const protRes = runTrackAuditSubprocess(
         ['audit-events', cleanJsonl, '--out', protectedTarget],
         { cwd: tmp, env }
@@ -471,6 +471,66 @@ test('track-audit: fails closed on symlinked inputs, path traversal, and protect
       assert.equal(symRes.status, 1);
       assert.match(symRes.stderr, /symlink/i);
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('track-audit hardening: non-object JSONL leaks HARD_BLOCK, EXTRA_SECRET key redacted in CSV, and UTF-8 <= 8192B valid JSON', () => {
+  const tmp = makeTempDir('mu-track-hardening-');
+  try {
+    const env = makeIsolatedEnv(tmp);
+    const syntheticGitlab = ['glpat', '99887766554433221100'].join('-');
+
+    // 1. Non-object JSONL lines containing email / token must trigger HARD_BLOCK with zero raw leaks
+    const nonObjPath = path.join(tmp, 'non-obj.jsonl');
+    fs.writeFileSync(
+      nonObjPath,
+      [
+        JSON.stringify([SYNTHETIC_EMAIL]),
+        JSON.stringify(syntheticGitlab),
+        JSON.stringify({
+          name: 'checkout_completed',
+          schemaVersion: 1,
+          idempotencyKey: 'k-extra-key',
+          properties: { [syntheticGitlab]: 'ok' },
+        }),
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
+    const csvOutRel = '.local/hardening-findings.csv';
+    const res = runTrackAuditSubprocess(
+      ['audit-events', nonObjPath, '--out', csvOutRel, '--fail-on-gate'],
+      { cwd: tmp, env }
+    );
+    assert.equal(res.status, 2, 'non-object PII/secret leaks must trigger HARD_BLOCK exit 2');
+    assert.ok(Buffer.byteLength(res.stdout, 'utf8') <= 8192);
+    assertZeroRawLeaks(res.stdout, 'non-object stdout');
+    assert.equal(res.stdout.includes(syntheticGitlab), false, 'stdout must never echo glpat key/token');
+
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.gate, 'HARD_BLOCK');
+    assert.equal(out.safeGateNonOverridable, true);
+    assert.ok(out.summary.leakCount >= 3);
+
+    const csvText = fs.readFileSync(path.join(tmp, csvOutRel), 'utf8');
+    assertZeroRawLeaks(csvText, 'hardening CSV artifact');
+    assert.equal(csvText.includes(syntheticGitlab), false, 'CSV artifact must redact EXTRA_SECRET_PATTERNS in field/key');
+
+    // 2. Multi-byte UTF-8 extreme payload must stay valid JSON and strictly <= 8192 bytes incl. LF
+    const hugeUtf8 = '🔒'.repeat(4000);
+    const bounded = trackAudit.formatBoundedJson(
+      { ok: false, command: hugeUtf8, artifactPath: hugeUtf8, blob: hugeUtf8 },
+      trackAudit.MAX_STDOUT_JSON_BYTES - 1
+    );
+    assert.ok(Buffer.byteLength(bounded, 'utf8') <= trackAudit.MAX_STDOUT_JSON_BYTES - 1);
+    assert.equal(JSON.parse(bounded).truncated, true);
+
+    const cliErr = runTrackAuditSubprocess([hugeUtf8], { cwd: tmp, env });
+    assert.equal(cliErr.status, 1);
+    assert.ok(Buffer.byteLength(cliErr.stderr, 'utf8') <= 8192);
+    assert.equal(JSON.parse(cliErr.stderr).ok, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
