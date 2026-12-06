@@ -27,6 +27,7 @@
     ".opencode/",
     "agents/",
     "assets/*.svg",
+    "connectors/",
     "engine/",
     "hooks/",
     "lib/",
@@ -55,6 +56,7 @@
     "check:tools": "node scripts/install-tools.js --check",
     "install:tools": "node scripts/install-tools.js",
     "engine:stats-margin": "node engine/stats-margin.js",
-    "engine:track-audit": "node engine/track-audit.js"
+    "engine:track-audit": "node engine/track-audit.js",
+    "connectors:validate": "node connectors/mcp-templates.js --list --json"
   }
 }
