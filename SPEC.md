@@ -22,7 +22,7 @@ MeasureUp/
 ├── INSTALL.md                                # 9-harness installation guide, CLI flags, standby activation & env vars
 ├── SPEC.md                                   # This engineering specification
 ├── README.md                                 # Product documentation, Dual Adaptive visual kit, 3 Gates, 9-harness install guide
-├── LICENSE                                   # MIT License (Copyright (c) 2026 measureup contributors)
+├── LICENSE                                   # GNU AGPL-3.0-only (commercial dual-licensing via https://thecrewis.here)
 ├── crew-persona.json                         # §4.5 self-describing Crew Universe persona manifest (version parity + repo-relative "tooling" discovery)
 ├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.1.8", bin: measureup-sync)
 ├── plugin.json                               # Root universal plugin manifest (NO hooks key; skills: "./skills", agents: "./agents")
