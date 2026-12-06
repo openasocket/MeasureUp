@@ -70,11 +70,11 @@ const CONNECTOR_SECRET_PATTERNS = Object.freeze([
   },
   {
     name: 'dsn-uri',
-    re: /\b(?:postgres|postgresql|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|mssql|sqlserver|snowflake|clickhouse|bigquery|sqlite|duckdb):\/\/[^\s"'<>]+/i,
+    re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/i,
   },
   {
     name: 'dsn-kv-secret',
-    re: /(?:^|[\s;?&])(?:password|passwd|pwd|api_key|apikey|secret|secret_key|access_token|auth_token|token|client_secret|service_account_secret)\s*=\s*[^\s"'&;]+/i,
+    re: /(?<=^|[\s;?&,{[(])["']?(?:password|passwd|pwd|(?:x[_-]?)?api[_-]?key|secret(?:[_-]?key)?|access[_-]?token|auth[_-]?token|token|client[_-]?secret|service[_-]?account[_-]?secret|private[_-]?key|passphrase|signing[_-]?secret)["']?\s*[:=]\s*(?:"[^"\n]{3,}"|'[^'\n]{3,}'|[^\s"'&,;}\])]{3,})/i,
   },
   {
     name: 'posthog-key',
@@ -86,7 +86,11 @@ const CONNECTOR_SECRET_PATTERNS = Object.freeze([
   },
   {
     name: 'auth-header',
-    re: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}\b/i,
+    re: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}(?=$|[\s"'<>;,)}\]])/i,
+  },
+  {
+    name: 'stripe-webhook-secret',
+    re: /\bwhsec_[A-Za-z0-9_-]{16,}\b/,
   },
   {
     name: 'prefixed-secret-key',
@@ -111,33 +115,107 @@ const CONNECTOR_SECRET_GLOBAL_RE = new RegExp(
   'gi'
 );
 
-// Normalized lowercase (no _ or -) property names that must never hold inline credential values.
+const FORBIDDEN_PROTO_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']));
+
+const ALLOWED_TOP_LEVEL_KEYS = Object.freeze(
+  new Set([
+    'schemaVersion',
+    'id',
+    'displayName',
+    'readOnly',
+    'enclaveAllowed',
+    'requiredEnvVars',
+    'optionalEnvVars',
+    'readOnlyToolsAllowlist',
+    'maxRows',
+    'maxResponseBytes',
+    'fencingTag',
+    'guardrails',
+    'profiles',
+    'notes',
+  ])
+);
+
+const ALLOWED_PROFILE_KEYS = Object.freeze(
+  new Set([
+    'displayName',
+    'readOnly',
+    'enclaveAllowed',
+    'requiredEnvVars',
+    'optionalEnvVars',
+    'readOnlyToolsAllowlist',
+    'maxRows',
+    'maxResponseBytes',
+    'fencingTag',
+    'guardrails',
+    'notes',
+  ])
+);
+
+const ALLOWED_GUARDRAIL_KEYS = Object.freeze(
+  new Set([
+    'read_only',
+    'dry_run',
+    'selectOnly',
+    'singleStatementOnly',
+    'requireLimit',
+  ])
+);
+
+// Normalized lowercase alphanumeric property names that must never hold inline credential values.
 const FORBIDDEN_INLINE_CREDENTIAL_KEYS = Object.freeze(
   new Set([
     'apikey',
+    'apisecret',
+    'apitoken',
+    'accesskey',
+    'accesskeyid',
+    'secretaccesskey',
+    'serviceaccountkey',
     'secret',
     'secretkey',
+    'signingsecret',
     'password',
     'passwd',
     'pwd',
+    'passphrase',
     'token',
     'accesstoken',
     'authtoken',
+    'oauthtoken',
+    'sessiontoken',
     'refreshtoken',
     'privatekey',
+    'auth',
     'authorization',
+    'headers',
+    'env',
+    'environment',
+    'xapikey',
+    'credential',
     'credentials',
+    'creds',
     'dsn',
     'connectionstring',
+    'url',
+    'endpoint',
+    'uri',
     'serviceaccountsecret',
     'clientsecret',
     'webhooksecret',
     'bearer',
     'basicauth',
     'stripekey',
+    'stripereadonlykey',
     'posthogkey',
+    'posthogapikey',
     'amplitudekey',
+    'amplitudeapikey',
+    'amplitudesecretkey',
     'mixpanelsecret',
+    'mixpanelserviceaccountsecret',
+    'postgresreadonlydsn',
+    'googleapplicationcredentials',
   ])
 );
 
@@ -150,45 +228,135 @@ const MUTATING_EXACT_TOKENS = Object.freeze(
     'updated',
     'updating',
     'upsert',
+    'upserted',
+    'upserting',
     'delete',
     'deleted',
     'deleting',
     'remove',
+    'removed',
+    'removing',
     'destroy',
+    'destroyed',
+    'destroying',
     'purge',
+    'purged',
+    'purging',
     'write',
     'writer',
     'writing',
     'overwrite',
+    'overwritten',
+    'overwriting',
     'drop',
+    'dropped',
+    'dropping',
     'alter',
+    'altered',
+    'altering',
     'mutate',
+    'mutated',
+    'mutating',
     'mutation',
     'charge',
+    'charged',
+    'charging',
     'refund',
+    'refunded',
+    'refunding',
     'exec',
     'execute',
+    'executed',
+    'executing',
     'insert',
+    'inserted',
+    'inserting',
+    'merge',
+    'merged',
+    'merging',
     'patch',
+    'patched',
+    'patching',
     'put',
+    'post',
+    'posted',
+    'posting',
     'grant',
+    'granted',
+    'granting',
     'revoke',
+    'revoked',
+    'revoking',
     'truncate',
+    'truncated',
+    'truncating',
     'modify',
+    'modified',
+    'modifying',
     'edit',
+    'edited',
+    'editing',
     'set',
     'reset',
     'transfer',
+    'transferred',
+    'transferring',
     'payout',
+    'payouts',
     'cancel',
+    'canceled',
+    'cancelled',
+    'canceling',
+    'cancelling',
     'void',
+    'voided',
+    'voiding',
     'commit',
     'rollback',
+    'kill',
+    'killed',
+    'killing',
+    'capture',
+    'captured',
+    'capturing',
+    'send',
+    'sent',
+    'sending',
+    'trigger',
+    'triggered',
+    'triggering',
+    'invoke',
+    'invoked',
+    'invoking',
+    'import',
+    'imported',
+    'importing',
+    'upload',
+    'uploaded',
+    'uploading',
+    'archive',
+    'archived',
+    'archiving',
+    'disable',
+    'disabled',
+    'disabling',
+    'enable',
+    'enabled',
+    'enabling',
+    'rotate',
+    'rotated',
+    'rotating',
+    'apply',
+    'applied',
+    'applying',
   ])
 );
 
 const MUTATING_PREFIX_RE =
-  /^(?:create|update|upsert|delete|write|mutate|charge|refund|exec|truncate|insert|revoke|grant|drop(?:table|view|schema|db|database|index|column|row|user|cohort|event|data)|alter(?:table|view|schema|db|database|user|role|index))/;
+  /^(?:create|update|upsert|delete|remove|purge|destroy|modify|cancel|void|transfer|payout|patch|merge|kill|capture|write|mutate|charge|refund|exec|truncate|insert|revoke|grant|drop(?:table|view|schema|db|database|index|column|row|user|cohort|event|data|function|proc|trigger)|alter(?:table|view|schema|db|database|user|role|index|column|function))/;
+
+const MUTATING_SUFFIX_RE =
+  /(?:delete|drop|update|upsert|insert|write|mutate|truncate|exec|execute|refund|charge|payout|purge|destroy|revoke|grant)$/;
 
 const FORBIDDEN_SQL_KEYWORDS = Object.freeze(
   new Set([
@@ -233,22 +401,84 @@ const FORBIDDEN_SQL_KEYWORDS = Object.freeze(
 );
 
 const FORBIDDEN_SQL_COMMENT_RE =
-  /\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|COPY|CALL|INSTALL|LOAD|MERGE|UPSERT|EXEC|EXECUTE|ATTACH|DETACH|PRAGMA|VACUUM|EXPORT|IMPORT|INTO\s+(?:OUTFILE|DUMPFILE|TABLE|TEMP)|FOR\s+UPDATE)\b|;/i;
+  /\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|COPY|CALL|INSTALL|LOAD|MERGE|UPSERT|EXEC|EXECUTE|ATTACH|DETACH|PRAGMA|VACUUM|EXPORT|IMPORT|SET|RESET|DO|REPLACE|UNION|INTO\s+(?:OUTFILE|DUMPFILE|TABLE|TEMP)|FOR\s+(?:UPDATE|SHARE|NO\s+KEY|KEY\s+SHARE)|PG_READ_FILE|PG_READ_BINARY_FILE|PG_WRITE_FILE|PG_STAT_FILE|SET_CONFIG|EXTERNAL_QUERY|DBLINK|LO_IMPORT|LO_EXPORT|QUERY_TO_XML)\b|;/i;
 
 const FORBIDDEN_SQL_FUNCTIONS = Object.freeze(
   new Set([
     'PG_READ_FILE',
     'PG_READ_BINARY_FILE',
     'PG_LS_DIR',
+    'PG_LS_LOGDIR',
+    'PG_LS_WALDIR',
+    'PG_LS_TMPDIR',
+    'PG_LS_ARCHIVE_STATUSDIR',
+    'PG_STAT_FILE',
     'PG_WRITE_FILE',
-    'LO_IMPORT',
-    'LO_EXPORT',
-    'DBLINK',
-    'DBLINK_EXEC',
+    'PG_RELOAD_CONF',
+    'PG_ROTATE_LOGFILE',
+    'PG_PROMOTE',
+    'PG_SWITCH_WAL',
+    'PG_SLEEP',
+    'PG_SLEEP_FOR',
+    'PG_SLEEP_UNTIL',
+    'PG_ADVISORY_LOCK',
+    'PG_ADVISORY_LOCK_SHARED',
+    'PG_TRY_ADVISORY_LOCK',
+    'PG_ADVISORY_XACT_LOCK',
     'PG_TERMINATE_BACKEND',
     'PG_CANCEL_BACKEND',
+    'SET_CONFIG',
+    'SETVAL',
+    'NEXTVAL',
+    'LO_IMPORT',
+    'LO_EXPORT',
+    'LO_FROM_BYTEA',
+    'LO_GET',
+    'LO_PUT',
+    'LO_UNLINK',
+    'LO_CREATE',
+    'LO_CREAT',
+    'LO_OPEN',
+    'LOWRITE',
+    'LO_LSEEK',
+    'LO_LSEEK64',
+    'LO_TRUNCATE',
+    'LO_TRUNCATE64',
+    'DBLINK',
+    'DBLINK_EXEC',
+    'DBLINK_CONNECT',
+    'DBLINK_CONNECT_U',
+    'DBLINK_SEND_QUERY',
+    'DBLINK_OPEN',
+    'DBLINK_DISCONNECT',
+    'EXTERNAL_QUERY',
+    'QUERY_TO_XML',
+    'QUERY_TO_XML_AND_XMLSCHEMA',
+    'CURSOR_TO_XML',
+    'CURSOR_TO_XMLSCHEMA',
+    'DATABASE_TO_XML',
+    'SCHEMA_TO_XML',
+    'TABLE_TO_XML',
+    'READ_TEXT',
+    'READ_BLOB',
+    'READ_CSV',
+    'READ_CSV_AUTO',
+    'READ_PARQUET',
+    'READ_JSON',
+    'READ_JSON_AUTO',
+    'READ_NDJSON',
+    'READ_NDJSON_AUTO',
+    'GLOB',
   ])
 );
+
+const SQL_CONTROL_CHAR_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/;
+
+function isStrictPlainObject(val) {
+  if (!isPlainObject(val)) return false;
+  const proto = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
+}
 
 // ---------------------------------------------------------------------------
 // Helpers: UTF-8 Truncation, Secret Detection, Scrubbing, Bounded JSON Output
@@ -427,6 +657,7 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
 function findMutatingToolToken(toolName) {
   const raw = String(toolName || '');
   const tokens = raw
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -435,6 +666,7 @@ function findMutatingToolToken(toolName) {
   for (const tok of tokens) {
     if (MUTATING_EXACT_TOKENS.has(tok)) return tok;
     if (MUTATING_PREFIX_RE.test(tok)) return tok;
+    if (MUTATING_SUFFIX_RE.test(tok)) return tok;
   }
   return null;
 }
@@ -604,11 +836,29 @@ function scanConfigTree(node, fieldPath, errors, visited, depth = 0) {
   }
 
   if (!isPlainObject(node)) return;
+  if (!isStrictPlainObject(node)) {
+    errors.push({
+      code: 'E_INVALID_CONFIG',
+      field: fieldPath || '$',
+      message: `Config object at ${fieldPath || '$'} must be a plain JSON object without a custom prototype`,
+    });
+    return;
+  }
   if (visited.has(node)) return;
   visited.add(node);
 
-  for (const [key, val] of Object.entries(node)) {
+  for (const key of Object.getOwnPropertyNames(node)) {
+    const val = node[key];
     const nextPath = fieldPath ? `${fieldPath}.${key}` : key;
+
+    if (FORBIDDEN_PROTO_KEYS.has(key)) {
+      errors.push({
+        code: 'E_FORBIDDEN_PROTO_KEY',
+        field: nextPath,
+        message: `Prototype-pollution key "${key}" is forbidden in connector configs`,
+      });
+      continue;
+    }
 
     if (CONTROL_CHAR_RE.test(key) || stripInvisibleChars(key) !== key) {
       errors.push({
@@ -627,7 +877,7 @@ function scanConfigTree(node, fieldPath, errors, visited, depth = 0) {
       });
     }
 
-    const compactKey = key.toLowerCase().replace(/[_-]+/g, '');
+    const compactKey = key.toLowerCase().replace(/[^a-z0-9]+/g, '');
     if (FORBIDDEN_INLINE_CREDENTIAL_KEYS.has(compactKey) && val !== null && val !== undefined) {
       errors.push({
         code: 'E_INV16_INLINE_CREDENTIAL',
@@ -650,6 +900,13 @@ function scanConfigTree(node, fieldPath, errors, visited, depth = 0) {
           code: 'E_ENCLAVE_POLICY',
           field: nextPath,
           message: `Nested ${nextPath} must be false`,
+        });
+      }
+      if (key === 'fencingTag' && val !== DEFAULT_FENCING_TAG) {
+        errors.push({
+          code: 'E_INVALID_FENCING_TAG',
+          field: nextPath,
+          message: `Nested ${nextPath} must be "${DEFAULT_FENCING_TAG}"`,
         });
       }
       if (key === 'requiredEnvVars') {
@@ -684,6 +941,189 @@ function scanConfigTree(node, fieldPath, errors, visited, depth = 0) {
   }
 }
 
+function validateGuardrails(guardrails, fieldPath, errors) {
+  if (!isStrictPlainObject(guardrails)) {
+    errors.push({
+      code: 'E_INVALID_GUARDRAIL',
+      field: fieldPath,
+      message: `${fieldPath} must be a plain JSON object with boolean true guardrails`,
+    });
+    return;
+  }
+  const keys = Object.getOwnPropertyNames(guardrails);
+  if (keys.length === 0) {
+    errors.push({
+      code: 'E_INVALID_GUARDRAIL',
+      field: fieldPath,
+      message: `${fieldPath} must not be empty`,
+    });
+    return;
+  }
+  for (const key of keys) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) continue;
+    const itemPath = `${fieldPath}.${key}`;
+    if (!ALLOWED_GUARDRAIL_KEYS.has(key)) {
+      errors.push({
+        code: 'E_UNKNOWN_CONFIG_KEY',
+        field: itemPath,
+        message: `Unknown guardrail property "${key}" at ${itemPath}`,
+      });
+      continue;
+    }
+    if (guardrails[key] !== true) {
+      errors.push({
+        code: 'E_INVALID_GUARDRAIL',
+        field: itemPath,
+        message: `Guardrail ${itemPath} must be strictly true`,
+      });
+    }
+  }
+}
+
+function validateProfiles(profiles, errors) {
+  if (!isStrictPlainObject(profiles)) {
+    errors.push({
+      code: 'E_INVALID_PROFILE',
+      field: 'profiles',
+      message: 'profiles must be a plain JSON object mapping profile ids to read-only sub-profiles',
+    });
+    return;
+  }
+  const keys = Object.getOwnPropertyNames(profiles);
+  if (keys.length === 0) {
+    errors.push({
+      code: 'E_INVALID_PROFILE',
+      field: 'profiles',
+      message: 'profiles must contain at least one sub-profile when specified',
+    });
+    return;
+  }
+  for (const profileId of keys) {
+    if (FORBIDDEN_PROTO_KEYS.has(profileId)) continue;
+    const pPath = `profiles.${profileId}`;
+    if (!CONNECTOR_ID_RE.test(profileId)) {
+      errors.push({
+        code: 'E_INVALID_PROFILE',
+        field: pPath,
+        message: `Profile key "${profileId}" must match ${CONNECTOR_ID_RE}`,
+      });
+    }
+    const profile = profiles[profileId];
+    if (!isStrictPlainObject(profile)) {
+      errors.push({
+        code: 'E_INVALID_PROFILE',
+        field: pPath,
+        message: `${pPath} must be a plain JSON object`,
+      });
+      continue;
+    }
+
+    for (const key of Object.getOwnPropertyNames(profile)) {
+      if (FORBIDDEN_PROTO_KEYS.has(key)) continue;
+      if (!ALLOWED_PROFILE_KEYS.has(key)) {
+        errors.push({
+          code: 'E_UNKNOWN_CONFIG_KEY',
+          field: `${pPath}.${key}`,
+          message: `Unknown sub-profile property "${key}" at ${pPath}.${key}`,
+        });
+      }
+    }
+
+    if (profile.displayName !== undefined) {
+      if (
+        typeof profile.displayName !== 'string' ||
+        !profile.displayName.trim() ||
+        profile.displayName.length > 120
+      ) {
+        errors.push({
+          code: 'E_INVALID_DISPLAY_NAME',
+          field: `${pPath}.displayName`,
+          message: `${pPath}.displayName must be a non-empty string (<= 120 chars)`,
+        });
+      }
+    }
+
+    if (profile.readOnly !== true) {
+      errors.push({
+        code: 'E_READONLY_REQUIRED',
+        field: `${pPath}.readOnly`,
+        message: `${pPath}.readOnly must be strictly true`,
+      });
+    }
+
+    if (profile.enclaveAllowed !== false) {
+      errors.push({
+        code: 'E_ENCLAVE_POLICY',
+        field: `${pPath}.enclaveAllowed`,
+        message: `${pPath}.enclaveAllowed must be strictly false`,
+      });
+    }
+
+    const pReq = validateEnvVarList(profile.requiredEnvVars, `${pPath}.requiredEnvVars`, errors, {
+      required: true,
+    });
+    const pOpt = validateEnvVarList(profile.optionalEnvVars, `${pPath}.optionalEnvVars`, errors, {
+      required: false,
+    });
+    const pReqSet = new Set(pReq);
+    for (const v of pOpt) {
+      if (pReqSet.has(v)) {
+        errors.push({
+          code: 'E_INV16_DUPLICATE_ENV_VAR',
+          field: `${pPath}.optionalEnvVars`,
+          message: `${pPath}.optionalEnvVars must not duplicate entries in requiredEnvVars`,
+        });
+      }
+    }
+
+    validateToolsAllowlist(profile.readOnlyToolsAllowlist, `${pPath}.readOnlyToolsAllowlist`, errors);
+
+    if (
+      profile.maxRows !== undefined &&
+      (!Number.isInteger(profile.maxRows) || profile.maxRows < 1 || profile.maxRows > MAX_ROWS_CEILING)
+    ) {
+      errors.push({
+        code: 'E_MAX_ROWS_EXCEEDED',
+        field: `${pPath}.maxRows`,
+        message: `${pPath}.maxRows must be an integer between 1 and ${MAX_ROWS_CEILING}`,
+      });
+    }
+
+    if (
+      profile.maxResponseBytes !== undefined &&
+      (!Number.isInteger(profile.maxResponseBytes) ||
+        profile.maxResponseBytes < MIN_RESPONSE_BYTES ||
+        profile.maxResponseBytes > MAX_RESPONSE_BYTES_CEILING)
+    ) {
+      errors.push({
+        code: 'E_MAX_RESPONSE_BYTES_EXCEEDED',
+        field: `${pPath}.maxResponseBytes`,
+        message: `${pPath}.maxResponseBytes must be an integer between ${MIN_RESPONSE_BYTES} and ${MAX_RESPONSE_BYTES_CEILING}`,
+      });
+    }
+
+    if (profile.fencingTag !== undefined && profile.fencingTag !== DEFAULT_FENCING_TAG) {
+      errors.push({
+        code: 'E_INVALID_FENCING_TAG',
+        field: `${pPath}.fencingTag`,
+        message: `${pPath}.fencingTag must be "${DEFAULT_FENCING_TAG}"`,
+      });
+    }
+
+    if (profile.guardrails !== undefined) {
+      validateGuardrails(profile.guardrails, `${pPath}.guardrails`, errors);
+    }
+
+    if (profile.notes !== undefined && (typeof profile.notes !== 'string' || profile.notes.length > 1000)) {
+      errors.push({
+        code: 'E_INVALID_NOTES',
+        field: `${pPath}.notes`,
+        message: `${pPath}.notes must be a string (<= 1000 chars)`,
+      });
+    }
+  }
+}
+
 /**
  * Validate a declarative read-only MCP connector configuration against INV-16,
  * strict read-only tool allowlists, row/byte ceilings, and enclave blocking.
@@ -698,7 +1138,14 @@ function validateConnectorConfig(config, options = {}) {
   const errors = [];
   const warnings = [];
 
-  if (!isPlainObject(config)) {
+  if (!isStrictPlainObject(config)) {
+    if (enclave) {
+      errors.push({
+        code: 'E_ENCLAVE_BLOCKED',
+        field: 'enclave',
+        message: 'External MCP connectors are blocked when --enclave (CMMC/FinSec/HIPAA) is active',
+      });
+    }
     errors.push({
       code: 'E_INVALID_CONFIG',
       field: '$',
@@ -714,6 +1161,17 @@ function validateConnectorConfig(config, options = {}) {
       warnings,
       normalized: null,
     };
+  }
+
+  for (const key of Object.getOwnPropertyNames(config)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) continue;
+    if (!ALLOWED_TOP_LEVEL_KEYS.has(key)) {
+      errors.push({
+        code: 'E_UNKNOWN_CONFIG_KEY',
+        field: key,
+        message: `Unknown top-level connector config property "${key}" is not allowed`,
+      });
+    }
   }
 
   const rawId = typeof config.id === 'string' && CONNECTOR_ID_RE.test(config.id) ? config.id : null;
@@ -841,6 +1299,14 @@ function validateConnectorConfig(config, options = {}) {
     }
   }
 
+  if (config.guardrails !== undefined) {
+    validateGuardrails(config.guardrails, 'guardrails', errors);
+  }
+
+  if (config.profiles !== undefined) {
+    validateProfiles(config.profiles, errors);
+  }
+
   // Recursive full-object scan for INV-16 secrets, PII, URLs, control chars, and nested policy.
   scanConfigTree(config, '', errors, new WeakSet(), 0);
 
@@ -924,7 +1390,7 @@ function tokenizeSql(sql) {
       continue;
     }
 
-    // Block comments: /* ... */ (detect nested, unclosed, and MySQL executable /*!)
+    // Block comments: /* ... */ (reject nested comments across dialects, unclosed, and MySQL executable /*!)
     if (ch === '/' && sql[i + 1] === '*') {
       const start = i;
       if (sql[i + 2] === '!') {
@@ -936,19 +1402,26 @@ function tokenizeSql(sql) {
       }
       i += 2;
       const bodyStart = i;
-      let commentDepth = 1;
-      while (i < len && commentDepth > 0) {
+      let closed = false;
+      while (i < len) {
         if (sql[i] === '/' && sql[i + 1] === '*') {
-          commentDepth += 1;
-          i += 2;
-        } else if (sql[i] === '*' && sql[i + 1] === '/') {
-          commentDepth -= 1;
-          i += 2;
-        } else {
-          i += 1;
+          errors.push({
+            code: 'E_SQL_NESTED_COMMENT',
+            message: 'Nested SQL block comments (/* /* ... */ */) are forbidden across SQL dialects',
+            offset: i,
+          });
+          closed = true;
+          i = len;
+          break;
         }
+        if (sql[i] === '*' && sql[i + 1] === '/') {
+          i += 2;
+          closed = true;
+          break;
+        }
+        i += 1;
       }
-      if (commentDepth !== 0) {
+      if (!closed) {
         errors.push({
           code: 'E_SQL_UNCLOSED_COMMENT',
           message: 'Unclosed SQL block comment',
@@ -956,45 +1429,72 @@ function tokenizeSql(sql) {
         });
         break;
       }
-      const body = sql.slice(bodyStart, i - 2);
-      if (FORBIDDEN_SQL_COMMENT_RE.test(body)) {
-        errors.push({
-          code: 'E_SQL_COMMENT_FORBIDDEN',
-          message: 'SQL block comment contains forbidden write keyword or statement delimiter',
-          offset: start,
-        });
+      if (i <= len && errors.every((e) => e.code !== 'E_SQL_NESTED_COMMENT')) {
+        const body = sql.slice(bodyStart, i - 2);
+        if (FORBIDDEN_SQL_COMMENT_RE.test(body)) {
+          errors.push({
+            code: 'E_SQL_COMMENT_FORBIDDEN',
+            message: 'SQL block comment contains forbidden write keyword or statement delimiter',
+            offset: start,
+          });
+        }
       }
       continue;
     }
 
-    // Dollar-quoted strings $$...$$ or $tag$...$tag$ (rejected in read-only MCP SQL)
+    // Dollar-quoted strings $$...$$ or $tag$...$tag$ (including non-ASCII PostgreSQL tags) are forbidden.
+    // Only pure numeric positional placeholders ($1, $2, ...) are allowed.
     if (ch === '$') {
       const rest = sql.slice(i);
-      const tagMatch = rest.match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/);
-      if (tagMatch) {
+      const posParam = rest.match(/^\$[1-9][0-9]*(?=[\s,);=<>!+\-*/]|$)/);
+      if (posParam) {
+        tokens.push({ type: 'param', value: posParam[0], depth, offset: i });
+        i += posParam[0].length;
+        continue;
+      }
+      errors.push({
+        code: 'E_SQL_DOLLAR_QUOTE_FORBIDDEN',
+        message: 'Dollar-quoted SQL blocks ($$...$$ / $tag$...$tag$) are forbidden in read-only queries',
+        offset: i,
+      });
+      break;
+    }
+
+    // Reject dialect-specific escape / Unicode / raw / triple-quoted strings (E'...', U&'...', '''...''', """...""")
+    if (
+      ((ch === 'U' || ch === 'u') && sql[i + 1] === '&' && (sql[i + 2] === "'" || sql[i + 2] === '"')) ||
+      ((ch === 'E' || ch === 'e' || ch === 'R' || ch === 'r' || ch === 'B' || ch === 'b') &&
+        (sql[i + 1] === "'" ||
+          sql[i + 1] === '"' ||
+          ((sql[i + 1] === 'R' || sql[i + 1] === 'r' || sql[i + 1] === 'B' || sql[i + 1] === 'b') &&
+            (sql[i + 2] === "'" || sql[i + 2] === '"'))))
+    ) {
+      errors.push({
+        code: 'E_SQL_ESCAPE_STRING_FORBIDDEN',
+        message: 'Dialect-specific prefixed or escape SQL string literals are forbidden in read-only queries',
+        offset: i,
+      });
+      break;
+    }
+
+    // Single-quoted string literal (strict SQL standard: only '' escapes a quote; reject ''' and backslashes)
+    if (ch === "'") {
+      const start = i;
+      if (sql[i + 1] === "'" && sql[i + 2] === "'") {
         errors.push({
-          code: 'E_SQL_DOLLAR_QUOTE_FORBIDDEN',
-          message: 'Dollar-quoted SQL blocks ($$...$$) are forbidden in read-only queries',
-          offset: i,
+          code: 'E_SQL_ESCAPE_STRING_FORBIDDEN',
+          message: 'Triple-quoted SQL string literals are forbidden in read-only queries',
+          offset: start,
         });
         break;
       }
-    }
-
-    // Single-quoted string literal (including E'...' Postgres escape strings)
-    if (
-      ch === "'" ||
-      ((ch === 'E' || ch === 'e' || ch === 'R' || ch === 'r' || ch === 'B' || ch === 'b') &&
-        sql[i + 1] === "'")
-    ) {
-      const start = i;
-      const isEscapeString = (ch === 'E' || ch === 'e') && sql[i + 1] === "'";
-      if (ch !== "'") i += 1;
       i += 1; // skip opening quote
       let closed = false;
+      let hasBackslash = false;
       while (i < len) {
-        if (sql[i] === '\\' && i + 1 < len && (isEscapeString || sql[i + 1] === "'" || sql[i + 1] === '\\')) {
-          i += 2;
+        if (sql[i] === '\\') {
+          hasBackslash = true;
+          i += 1;
           continue;
         }
         if (sql[i] === "'") {
@@ -1008,6 +1508,13 @@ function tokenizeSql(sql) {
         }
         i += 1;
       }
+      if (hasBackslash) {
+        errors.push({
+          code: 'E_SQL_ESCAPE_STRING_FORBIDDEN',
+          message: 'Backslash characters inside SQL string literals are forbidden across SQL dialects',
+          offset: start,
+        });
+      }
       if (!closed) {
         errors.push({
           code: 'E_SQL_UNCLOSED_STRING',
@@ -1020,14 +1527,31 @@ function tokenizeSql(sql) {
       continue;
     }
 
-    // Double-quoted or backtick-quoted identifier
+    // Double-quoted or backtick-quoted identifier (reject BigQuery triple-quoted """...""")
     if (ch === '"' || ch === '`') {
       const quote = ch;
       const start = i;
+      if (quote === '"' && sql[i + 1] === '"' && sql[i + 2] === '"') {
+        errors.push({
+          code: 'E_SQL_ESCAPE_STRING_FORBIDDEN',
+          message: 'Triple-quoted SQL string literals are forbidden in read-only queries',
+          offset: start,
+        });
+        break;
+      }
       i += 1;
       let closed = false;
       let ident = '';
       while (i < len) {
+        if (sql[i] === '\\') {
+          errors.push({
+            code: 'E_SQL_ESCAPE_STRING_FORBIDDEN',
+            message: 'Backslash characters inside quoted SQL identifiers are forbidden',
+            offset: start,
+          });
+          i += 1;
+          continue;
+        }
         if (sql[i] === quote) {
           if (sql[i + 1] === quote) {
             ident += quote;
@@ -1177,10 +1701,10 @@ function validateReadOnlySql(sql, options = {}) {
     });
   }
 
-  if (sql.includes('\0') || stripInvisibleChars(sql) !== sql) {
+  if (SQL_CONTROL_CHAR_RE.test(sql) || stripInvisibleChars(sql) !== sql) {
     errors.push({
       code: 'E_SQL_CONTROL_CHARS',
-      message: 'SQL query must not contain NUL or invisible/bidi obfuscation characters',
+      message: 'SQL query must not contain control or invisible/bidi obfuscation characters',
     });
   }
 
@@ -1310,6 +1834,14 @@ function validateReadOnlySql(sql, options = {}) {
         errors.push({
           code: 'E_SQL_FORBIDDEN_FUNCTION',
           message: `Server-side privileged SQL function "${tok.upper}" is forbidden`,
+        });
+      }
+    } else if (tok.type === 'quoted_ident' && next && next.type === 'lparen') {
+      const identUpper = tok.value.toUpperCase();
+      if (FORBIDDEN_SQL_FUNCTIONS.has(identUpper)) {
+        errors.push({
+          code: 'E_SQL_FORBIDDEN_FUNCTION',
+          message: `Server-side privileged SQL function "${identUpper}" is forbidden`,
         });
       }
     }
@@ -1475,8 +2007,13 @@ function validateReadOnlySql(sql, options = {}) {
 // ---------------------------------------------------------------------------
 
 function sanitizeSourceId(sourceId) {
-  const cleaned = stripInvisibleChars(String(sourceId == null ? '' : sourceId))
+  const rawStripped = stripInvisibleChars(String(sourceId == null ? '' : sourceId))
     .replace(ANSI_ESCAPE_RE, '')
+    .trim();
+  if (!rawStripped || findConnectorSecretViolation(rawStripped)) {
+    return 'unknown';
+  }
+  const cleaned = rawStripped
     .replace(/[^a-zA-Z0-9_.-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 64);
@@ -1488,11 +2025,14 @@ function sanitizeSourceId(sourceId) {
 
 function normalizeTagDelimiters(text) {
   return text
-    .replace(/\uFF1C/g, '<')
-    .replace(/\uFF1E/g, '>')
-    .replace(/\uFF3B/g, '[')
-    .replace(/\uFF3D/g, ']')
-    .replace(/[\u2215\u2044\u29F8\uFF0F]/g, '/');
+    .normalize('NFKC')
+    .replace(/[\uFE64\uFF1C\u2039\u27E8\u3008\u2329\u276E]/g, '<')
+    .replace(/[\uFE65\uFF1E\u203A\u27E9\u3009\u232A\u276F]/g, '>')
+    .replace(/[\uFF3B\u3010\u27E6]/g, '[')
+    .replace(/[\uFF3D\u3011\u27E7]/g, ']')
+    .replace(/[\u2215\u2044\u29F8\uFF0F]/g, '/')
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-')
+    .replace(/[\uFF3F\uFE4D\uFE4E\uFE4F\uFE33\uFE34]/g, '_');
 }
 
 function neutralizeFenceAndWireTags(input) {
@@ -2098,6 +2638,33 @@ function runCli(argv = process.argv.slice(2)) {
   }
 
   if (opts.mode === 'validate') {
+    if (opts.enclave) {
+      const enclavePayload = {
+        ok: false,
+        valid: false,
+        command: 'validate',
+        gate: 'HARD_BLOCK',
+        id: null,
+        enclave: true,
+        enclaveBlocked: true,
+        errors: [
+          {
+            code: 'E_ENCLAVE_BLOCKED',
+            field: 'enclave',
+            message: 'External MCP connectors are blocked when --enclave (CMMC/FinSec/HIPAA) is active',
+          },
+        ],
+        warnings: [],
+        normalized: null,
+      };
+      return {
+        exitCode: 1,
+        stdout: `${formatBoundedJson(enclavePayload, MAX_STDOUT_JSON_BYTES - 1)}\n`,
+        stderr: '',
+        payload: enclavePayload,
+      };
+    }
+
     const target = opts.target;
     let resolvedFile = null;
     if (CONNECTOR_ID_RE.test(target) && !target.includes('/') && !target.includes('\\')) {
