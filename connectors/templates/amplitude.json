@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "amplitude",
+  "displayName": "Amplitude Read-Only Analytics",
+  "readOnly": true,
+  "enclaveAllowed": false,
+  "requiredEnvVars": [
+    "AMPLITUDE_API_KEY",
+    "AMPLITUDE_SECRET_KEY"
+  ],
+  "optionalEnvVars": [
+    "AMPLITUDE_REGION"
+  ],
+  "readOnlyToolsAllowlist": [
+    "list_cohorts",
+    "get_cohort",
+    "query_retention",
+    "query_funnel_chart",
+    "query_segmentation",
+    "export_chart_summary",
+    "list_event_types"
+  ],
+  "maxRows": 500,
+  "maxResponseBytes": 8192,
+  "fencingTag": "untrusted_external_human_data",
+  "notes": "Read-only Amplitude cohort, retention, segmentation, and funnel chart exports. Enforces INV-16 env-var-only auth, <= 500 rows, <= 8 KiB fenced payloads, and blocks enclave use."
+}

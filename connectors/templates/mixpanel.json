@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "mixpanel",
+  "displayName": "Mixpanel Read-Only Analytics",
+  "readOnly": true,
+  "enclaveAllowed": false,
+  "requiredEnvVars": [
+    "MIXPANEL_SERVICE_ACCOUNT_USER",
+    "MIXPANEL_SERVICE_ACCOUNT_SECRET",
+    "MIXPANEL_PROJECT_ID"
+  ],
+  "optionalEnvVars": [
+    "MIXPANEL_DATA_RESIDENCY"
+  ],
+  "readOnlyToolsAllowlist": [
+    "query_jql",
+    "query_insights",
+    "query_retention",
+    "query_funnels",
+    "list_cohorts",
+    "list_events",
+    "get_lexicon_schema"
+  ],
+  "maxRows": 500,
+  "maxResponseBytes": 8192,
+  "fencingTag": "untrusted_external_human_data",
+  "notes": "Read-only Mixpanel JQL, insights, funnels, retention, and lexicon queries via service account env vars. Enforces INV-16 env-var-only auth, <= 500 rows, <= 8 KiB fenced payloads, and blocks enclave use."
+}

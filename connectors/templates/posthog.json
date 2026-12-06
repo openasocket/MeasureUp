@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "posthog",
+  "displayName": "PostHog Read-Only Analytics",
+  "readOnly": true,
+  "enclaveAllowed": false,
+  "requiredEnvVars": [
+    "POSTHOG_API_KEY",
+    "POSTHOG_PROJECT_ID"
+  ],
+  "optionalEnvVars": [
+    "POSTHOG_HOST"
+  ],
+  "readOnlyToolsAllowlist": [
+    "query_hogql",
+    "list_insights",
+    "get_insight",
+    "list_experiments",
+    "get_experiment_results",
+    "list_cohorts",
+    "get_funnel_metrics",
+    "list_event_definitions"
+  ],
+  "maxRows": 500,
+  "maxResponseBytes": 8192,
+  "fencingTag": "untrusted_external_human_data",
+  "notes": "Read-only PostHog HogQL, events, funnels, experiments, and cohort insight queries. Enforces INV-16 env-var-only auth, <= 500 rows, <= 8 KiB fenced payloads, and blocks enclave use."
+}

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "stripe-billing",
+  "displayName": "Stripe Billing Read-Only Unit Economics",
+  "readOnly": true,
+  "enclaveAllowed": false,
+  "requiredEnvVars": [
+    "STRIPE_READONLY_KEY"
+  ],
+  "optionalEnvVars": [
+    "STRIPE_ACCOUNT_ID",
+    "STRIPE_API_VERSION"
+  ],
+  "readOnlyToolsAllowlist": [
+    "list_subscriptions",
+    "get_subscription",
+    "list_invoices",
+    "get_invoice",
+    "list_prices",
+    "list_products",
+    "list_usage_records",
+    "get_mrr_churn_summary"
+  ],
+  "maxRows": 500,
+  "maxResponseBytes": 8192,
+  "fencingTag": "untrusted_external_human_data",
+  "notes": "Read-only Stripe Billing subscriptions, invoices, prices, usage records, and MRR/churn summaries for unit economics. Restricted read-only key via env var; zero charge, refund, payout, or write scopes; blocks enclave use."
+}

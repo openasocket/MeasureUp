@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "id": "sql-warehouse",
+  "displayName": "SQL Warehouse Read-Only (Postgres & BigQuery)",
+  "readOnly": true,
+  "enclaveAllowed": false,
+  "requiredEnvVars": [
+    "POSTGRES_READONLY_DSN",
+    "BIGQUERY_PROJECT_ID",
+    "GOOGLE_APPLICATION_CREDENTIALS"
+  ],
+  "optionalEnvVars": [
+    "POSTGRES_STATEMENT_TIMEOUT_MS",
+    "BIGQUERY_LOCATION",
+    "BIGQUERY_MAX_BYTES_BILLED"
+  ],
+  "readOnlyToolsAllowlist": [
+    "postgres_query_readonly",
+    "postgres_explain_query",
+    "postgres_list_tables",
+    "postgres_describe_table",
+    "bigquery_dry_run_query",
+    "bigquery_query_readonly",
+    "bigquery_list_datasets",
+    "bigquery_describe_table"
+  ],
+  "maxRows": 500,
+  "maxResponseBytes": 8192,
+  "fencingTag": "untrusted_external_human_data",
+  "guardrails": {
+    "read_only": true,
+    "dry_run": true,
+    "selectOnly": true,
+    "singleStatementOnly": true,
+    "requireLimit": true
+  },
+  "profiles": {
+    "postgres": {
+      "displayName": "PostgreSQL Read-Only Warehouse",
+      "readOnly": true,
+      "enclaveAllowed": false,
+      "requiredEnvVars": [
+        "POSTGRES_READONLY_DSN"
+      ],
+      "optionalEnvVars": [
+        "POSTGRES_STATEMENT_TIMEOUT_MS"
+      ],
+      "readOnlyToolsAllowlist": [
+        "postgres_query_readonly",
+        "postgres_explain_query",
+        "postgres_list_tables",
+        "postgres_describe_table"
+      ],
+      "maxRows": 500,
+      "maxResponseBytes": 8192,
+      "guardrails": {
+        "read_only": true,
+        "dry_run": true,
+        "selectOnly": true,
+        "singleStatementOnly": true,
+        "requireLimit": true
+      }
+    },
+    "bigquery": {
+      "displayName": "BigQuery Read-Only Warehouse",
+      "readOnly": true,
+      "enclaveAllowed": false,
+      "requiredEnvVars": [
+        "BIGQUERY_PROJECT_ID",
+        "GOOGLE_APPLICATION_CREDENTIALS"
+      ],
+      "optionalEnvVars": [
+        "BIGQUERY_LOCATION",
+        "BIGQUERY_MAX_BYTES_BILLED"
+      ],
+      "readOnlyToolsAllowlist": [
+        "bigquery_dry_run_query",
+        "bigquery_query_readonly",
+        "bigquery_list_datasets",
+        "bigquery_describe_table"
+      ],
+      "maxRows": 500,
+      "maxResponseBytes": 8192,
+      "guardrails": {
+        "read_only": true,
+        "dry_run": true,
+        "selectOnly": true,
+        "singleStatementOnly": true,
+        "requireLimit": true
+      }
+    }
+  },
+  "notes": "Read-only Postgres and BigQuery SQL warehouse templates restricted to single-statement SELECT / WITH ... SELECT queries with LIMIT <= 500, <= 8 KiB fenced payloads, read_only transaction enforcement, and dry_run guardrails. Enforces INV-16 env-var-only auth and blocks enclave use."
+}
