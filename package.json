@@ -27,6 +27,7 @@
     ".opencode/",
     "agents/",
     "assets/*.svg",
+    "engine/",
     "hooks/",
     "lib/",
     "pi-extension/",
@@ -52,6 +53,7 @@
     "sync": "node scripts/install-all.js",
     "assets": "node scripts/build-assets.js",
     "check:tools": "node scripts/install-tools.js --check",
-    "install:tools": "node scripts/install-tools.js"
+    "install:tools": "node scripts/install-tools.js",
+    "engine:stats-margin": "node engine/stats-margin.js"
   }
 }
