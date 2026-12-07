@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.",
-    "version": "0.1.8"
+    "version": "0.2.0"
   },
   "plugins": [
     {
