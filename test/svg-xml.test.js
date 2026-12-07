@@ -167,7 +167,7 @@ function parseAndValidateSvgXml(raw, label) {
 
 test('assets/**/*.svg: dynamic discovery, strict XML well-formedness & security invariants', () => {
   const svgFiles = findSvgFilesRecursive(ASSETS_DIR);
-  assert.ok(svgFiles.length >= 16, `expected >= 16 SVG files under assets/, found ${svgFiles.length}`);
+  assert.ok(svgFiles.length >= 21, `expected >= 21 SVG files under assets/, found ${svgFiles.length}`);
 
   const allowedXmlnsUrls = new Set([
     'http://www.w3.org/2000/svg',
@@ -287,7 +287,7 @@ test('encodeIcns: throws descriptive Error when required icon size is missing', 
   );
 });
 
-test('SVG generator parity: build*Svg() outputs match all 16 committed assets/*.svg verbatim', () => {
+test('SVG generator parity: build*Svg() outputs match all 21 committed assets/*.svg verbatim', () => {
   const expectedMap = [
     ['assets/logo.svg', assetsBuilder.buildEmblemSvg('dana', 'light')],
     ['assets/logo-dark.svg', assetsBuilder.buildEmblemSvg('dana', 'dark')],
@@ -301,10 +301,10 @@ test('SVG generator parity: build*Svg() outputs match all 16 committed assets/*.
     ['assets/badge-dark.svg', assetsBuilder.buildBadgeSvg('dana', 'dark')],
     ['assets/badge-dave.svg', assetsBuilder.buildBadgeSvg('dave', 'light')],
     ['assets/badge-dave-dark.svg', assetsBuilder.buildBadgeSvg('dave', 'dark')],
-    ['assets/seal.svg', assetsBuilder.buildSealSvg('dana', 'light')],
-    ['assets/seal-dark.svg', assetsBuilder.buildSealSvg('dana', 'dark')],
-    ['assets/seal-dave.svg', assetsBuilder.buildSealSvg('dave', 'light')],
-    ['assets/seal-dave-dark.svg', assetsBuilder.buildSealSvg('dave', 'dark')],
+    ...assetsBuilder.SEAL_TARGETS.map(([base, persona, scheme]) => [
+      `${base}.svg`,
+      assetsBuilder.buildSealSvg(persona, scheme),
+    ]),
   ];
 
   for (const [rel, generated] of expectedMap) {
@@ -322,7 +322,7 @@ test('SVG generator parity: build*Svg() outputs match all 16 committed assets/*.
   }
 });
 
-test('decodePng & portrait badges/seals: round-trip PNG codec and verify expected dimensions', () => {
+test('decodePng & canonical serrated seals: verify 512x512 dimensions, transparent outer canvas, light-identity polarity & exact PNG/SVG parity', () => {
   const sampleRgba = new Uint8Array([
     15, 118, 110, 255, 2, 132, 199, 128,
     55, 48, 163, 255, 0, 0, 0, 0,
@@ -343,9 +343,50 @@ test('decodePng & portrait badges/seals: round-trip PNG codec and verify expecte
     assert.equal(img.width, 912, `${rel} width must be 912`);
     assert.equal(img.height, 56, `${rel} height must be 56`);
   }
-  for (const rel of ['assets/seal.png', 'assets/seal-dark.png', 'assets/seal-dave.png', 'assets/seal-dave-dark.png']) {
-    const img = assetsBuilder.decodePng(fs.readFileSync(path.join(ROOT, rel)));
-    assert.equal(img.width, 512, `${rel} width must be 512`);
-    assert.equal(img.height, 512, `${rel} height must be 512`);
+
+  const sealBuffers = new Map();
+  for (const [base] of assetsBuilder.SEAL_TARGETS) {
+    const pngRel = `${base}.png`;
+    const svgRel = `${base}.svg`;
+    const pngBuf = fs.readFileSync(path.join(ROOT, pngRel));
+    sealBuffers.set(base, pngBuf);
+
+    const img = assetsBuilder.decodePng(pngBuf);
+    assert.equal(img.width, 512, `${pngRel} width must be 512`);
+    assert.equal(img.height, 512, `${pngRel} height must be 512`);
+
+    // Transparent outer canvas outside serrated rosette (all 4 corners alpha === 0)
+    const corners = [
+      [0, 0],
+      [511, 0],
+      [0, 511],
+      [511, 511],
+    ];
+    for (const [cx, cy] of corners) {
+      const alpha = img.rgba[(cy * 512 + cx) * 4 + 3];
+      assert.equal(alpha, 0, `${pngRel} corner (${cx},${cy}) must be transparent (alpha=0), got ${alpha}`);
+    }
+
+    // Exact PNG/SVG parity: SVG has viewBox="0 0 512 512" width="512" height="512" and wraps exact PNG bytes
+    const svgRaw = fs.readFileSync(path.join(ROOT, svgRel), 'utf8');
+    assert.match(svgRaw, /viewBox="0 0 512 512"/, `${svgRel} must declare viewBox="0 0 512 512"`);
+    assert.match(svgRaw, /width="512"/, `${svgRel} must declare width="512"`);
+    assert.match(svgRaw, /height="512"/, `${svgRel} must declare height="512"`);
+    const b64Match = svgRaw.match(/<image href="data:image\/png;base64,([A-Za-z0-9+/=]+)" x="0" y="0" width="512" height="512"\/>/);
+    assert.ok(b64Match, `${svgRel} must embed exact 512x512 lossless PNG via <image>`);
+    assert.equal(
+      Buffer.compare(Buffer.from(b64Match[1], 'base64'), pngBuf),
+      0,
+      `${svgRel} embedded PNG payload must match ${pngRel} byte-for-byte`
+    );
   }
+
+  // Light-identity & dual-variant naming/polarity contract
+  assert.equal(Buffer.compare(sealBuffers.get('assets/seal'), sealBuffers.get('assets/seal-light')), 0, 'assets/seal.png must equal assets/seal-light.png (Light-identity default)');
+  assert.equal(Buffer.compare(sealBuffers.get('assets/seal'), sealBuffers.get('assets/seal-dana')), 0, 'assets/seal.png must equal assets/seal-dana.png');
+  assert.equal(Buffer.compare(sealBuffers.get('assets/seal'), sealBuffers.get('assets/seal-dana-light')), 0, 'assets/seal.png must equal assets/seal-dana-light.png');
+  assert.equal(Buffer.compare(sealBuffers.get('assets/seal-dark'), sealBuffers.get('assets/seal-dana-dark')), 0, 'assets/seal-dark.png must equal assets/seal-dana-dark.png');
+  assert.equal(Buffer.compare(sealBuffers.get('assets/seal-dave'), sealBuffers.get('assets/seal-dave-light')), 0, 'assets/seal-dave.png must equal assets/seal-dave-light.png');
+  assert.notEqual(Buffer.compare(sealBuffers.get('assets/seal-light'), sealBuffers.get('assets/seal-dark')), 0, 'light and dark Dana seals must differ');
+  assert.notEqual(Buffer.compare(sealBuffers.get('assets/seal-dave-light'), sealBuffers.get('assets/seal-dave-dark')), 0, 'light and dark Dave seals must differ');
 });

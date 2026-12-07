@@ -97,14 +97,14 @@ MeasureUp/
 │   └── install-tools.js                      # Opt-in cross-platform local analytics CLI installer (duckdb, jq, uv, scipy, statsmodels; shell:false)
 ├── sparks/
 │   └── measureup-sparks.example.yaml         # Copy-ready Crew Spark (✦) starter for .crew/sparks.yaml
-├── assets/                                   # 49 files (+ root favicon.ico = 50 total) in Ledger Light & Terminal Slate Dark for Dana & Dave
+├── assets/                                   # 59 files (+ root favicon.ico = 60 total) in Ledger Light & Terminal Slate Dark for Dana & Dave
 │   ├── logo{,-dark}.{svg,png}
 │   ├── hero{,-dark}.{svg,png}
 │   ├── hero-dual{,-dark}.png
 │   ├── dana{,-dark}.{svg,png}, dana-sticker.png
 │   ├── dave{,-dark}.{svg,png}, dave-sticker.png
 │   ├── badge{,-dark,-dave,-dave-dark}.{svg,png}
-│   ├── seal{,-dark,-dave,-dave-dark}.{svg,png}
+│   ├── seal{,-light,-dark,-dana,-dana-light,-dana-dark,-dave,-dave-light,-dave-dark}.{svg,png}
 │   ├── favicon.ico
 │   └── icons/                                # apple-touch-icon, favicon-{16,32,48}, icon-{192,512,1024}, icon-{dana,dave}-512, dave-icon-512, dave-favicon.ico, measureup.icns
 └── test/
