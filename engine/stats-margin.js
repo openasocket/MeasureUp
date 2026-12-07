@@ -53,7 +53,6 @@ const {
   erfc,
   normalQuantile,
   computeMedianIqr,
-  computeRequiredSampleSize,
   evaluateSrm,
   evaluateExperiment,
   evaluateUnitEconomics,
@@ -836,11 +835,171 @@ function parseLooksSpec(looksRaw) {
   return { look: k, maxLooks: K };
 }
 
+const INV_SQRT_2PI = 1 / Math.sqrt(2 * Math.PI);
+const OBF_SCHEDULE_CACHE = new Map();
+const MAX_OBF_CACHE_ENTRIES = 64;
+
+function stdNormalPdf(x) {
+  return Math.exp(-0.5 * x * x) * INV_SQRT_2PI;
+}
+
 /**
- * Pre-registered Lan-DeMets / O'Brien-Fleming group-sequential alpha-spending boundary.
- * At information fraction t = k / K:
- *   z_eff(t) = z_{alpha/2} / sqrt(t)
- *   alpha*(t) = erfc(z_eff(t) / sqrt(2)) = 2 * (1 - Phi(z_{alpha/2} / sqrt(t)))
+ * Upper-tail standard normal quantile z >= 0 solving P(Z >= z) = pTail.
+ * Uses symmetry (-normalQuantile(pTail)) so extreme small tails down to ~1e-300
+ * never suffer catastrophic cancellation from `1 - pTail`.
+ */
+function normalUpperQuantile(pTail) {
+  if (!Number.isFinite(pTail) || pTail <= 0) return 38;
+  if (pTail >= 0.5) return 0;
+  return -normalQuantile(pTail);
+}
+
+function buildSimpsonGrid(lo, hi, subintervals = 120) {
+  const m = subintervals % 2 === 0 ? subintervals : subintervals + 1;
+  const h = (hi - lo) / m;
+  const xs = new Array(m + 1);
+  const ws = new Array(m + 1);
+  for (let i = 0; i <= m; i += 1) {
+    xs[i] = lo + i * h;
+    ws[i] = (h / 3) * (i === 0 || i === m ? 1 : i % 2 === 1 ? 4 : 2);
+  }
+  return { xs, ws };
+}
+
+/**
+ * Exact Lan-DeMets O'Brien-Fleming group-sequential alpha-spending schedule
+ * (`sfLDOF` / `asOF` two-sided spending function):
+ *   alpha*(t) = 4 * (1 - Phi(z_{1 - alpha/4} / sqrt(t))) = 2 * erfc(z_{1 - alpha/4} / sqrt(2 * t))
+ *
+ * Calibrates critical boundaries c_1, ..., c_K at equally spaced information
+ * fractions t_k = k / K via Armitage-McPherson-Rowe (1969) recursive numerical
+ * integration over the Brownian-motion continuation density so that:
+ *   P_{H0}(|Z_1| < c_1, ..., |Z_{k-1}| < c_{k-1}, |Z_k| >= c_k) = alpha*(t_k) - alpha*(t_{k-1})
+ * and the exact overall two-sided Type I error across all K looks equals nominal alpha.
+ */
+function computeObrienFlemingSchedule({ maxLooks, alpha = 0.05 }) {
+  const K = Number(maxLooks);
+  const a = Number(alpha);
+  if (!Number.isInteger(K) || K < 1 || K > 20) {
+    throw new RangeError(`Invalid O'Brien-Fleming maxLooks: ${maxLooks}`);
+  }
+  if (!Number.isFinite(a) || a <= 0 || a >= 1) {
+    throw new RangeError(`Invalid alpha for O'Brien-Fleming: ${alpha}`);
+  }
+
+  const cacheKey = `${K}:${a}`;
+  if (OBF_SCHEDULE_CACHE.has(cacheKey)) {
+    return OBF_SCHEDULE_CACHE.get(cacheKey);
+  }
+
+  const zNominal = normalUpperQuantile(a / 2);
+  if (K === 1) {
+    const single = {
+      maxLooks: 1,
+      alpha: a,
+      zCriticalNominal: zNominal,
+      informationFractions: [1],
+      zCriticals: [zNominal],
+      alphaSpentCumulative: [a],
+      alphaSpentIncremental: [a],
+    };
+    if (OBF_SCHEDULE_CACHE.size >= MAX_OBF_CACHE_ENTRIES) OBF_SCHEDULE_CACHE.clear();
+    OBF_SCHEDULE_CACHE.set(cacheKey, single);
+    return single;
+  }
+
+  const zQuarter = normalUpperQuantile(a / 4);
+  const informationFractions = new Array(K);
+  const alphaSpentCumulative = new Array(K);
+  const alphaSpentIncremental = new Array(K);
+  for (let i = 0; i < K; i += 1) {
+    const t = (i + 1) / K;
+    informationFractions[i] = t;
+    const cum =
+      i === K - 1
+        ? a
+        : Math.min(a, Math.max(0, 2 * erfc(zQuarter / Math.sqrt(2 * t))));
+    alphaSpentCumulative[i] = cum;
+    alphaSpentIncremental[i] = Math.max(0, cum - (i > 0 ? alphaSpentCumulative[i - 1] : 0));
+  }
+
+  const zCriticals = new Array(K);
+  const c1 = alphaSpentIncremental[0] > 0 ? normalUpperQuantile(alphaSpentIncremental[0] / 2) : 8;
+  zCriticals[0] = c1;
+
+  const sqrtT0 = Math.sqrt(informationFractions[0]);
+  const b0 = Math.min(sqrtT0 * c1, 8 * sqrtT0);
+  const gridSubintervals = 120;
+  let { xs: xsPrev, ws: wsPrev } = buildSimpsonGrid(-b0, b0, gridSubintervals);
+  let fPrev = xsPrev.map((x) => stdNormalPdf(x / sqrtT0) / sqrtT0);
+
+  for (let k = 1; k < K; k += 1) {
+    const dt = informationFractions[k] - informationFractions[k - 1];
+    const sd = Math.sqrt(dt);
+    const invSdSqrt2 = 1 / (sd * Math.SQRT2);
+    const sqrtTk = Math.sqrt(informationFractions[k]);
+    const targetExit = alphaSpentIncremental[k];
+
+    let ck;
+    if (targetExit <= 1e-15) {
+      ck = targetExit > 0 ? normalUpperQuantile(targetExit / 2) : 8;
+    } else {
+      let lo = 0.05;
+      let hi = Math.max(10, normalUpperQuantile(targetExit / 2) + 1);
+      for (let iter = 0; iter < 60; iter += 1) {
+        const mid = 0.5 * (lo + hi);
+        const b = sqrtTk * mid;
+        let exitProb = 0;
+        for (let i = 0; i < xsPrev.length; i += 1) {
+          const x = xsPrev[i];
+          const pOut = 0.5 * erfc((b - x) * invSdSqrt2) + 0.5 * erfc((b + x) * invSdSqrt2);
+          exitProb += wsPrev[i] * fPrev[i] * pOut;
+        }
+        if (exitProb > targetExit) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      ck = 0.5 * (lo + hi);
+    }
+    zCriticals[k] = ck;
+
+    if (k < K - 1) {
+      const bk = Math.min(sqrtTk * ck, 8 * sqrtTk);
+      const nextGrid = buildSimpsonGrid(-bk, bk, gridSubintervals);
+      const fNew = new Array(nextGrid.xs.length);
+      for (let j = 0; j < nextGrid.xs.length; j += 1) {
+        const y = nextGrid.xs[j];
+        let density = 0;
+        for (let i = 0; i < xsPrev.length; i += 1) {
+          density += wsPrev[i] * fPrev[i] * (stdNormalPdf((y - xsPrev[i]) / sd) / sd);
+        }
+        fNew[j] = density;
+      }
+      xsPrev = nextGrid.xs;
+      wsPrev = nextGrid.ws;
+      fPrev = fNew;
+    }
+  }
+
+  const schedule = {
+    maxLooks: K,
+    alpha: a,
+    zCriticalNominal: zNominal,
+    informationFractions,
+    zCriticals,
+    alphaSpentCumulative,
+    alphaSpentIncremental,
+  };
+  if (OBF_SCHEDULE_CACHE.size >= MAX_OBF_CACHE_ENTRIES) OBF_SCHEDULE_CACHE.clear();
+  OBF_SCHEDULE_CACHE.set(cacheKey, schedule);
+  return schedule;
+}
+
+/**
+ * Pre-registered Lan-DeMets / O'Brien-Fleming group-sequential alpha-spending boundary
+ * at look `k` of `K` with calibrated critical boundary preserving overall Type I error `alpha`.
  */
 function computeObrienFlemingBoundary({ look, maxLooks, alpha = 0.05 }) {
   const k = Number(look);
@@ -853,27 +1012,19 @@ function computeObrienFlemingBoundary({ look, maxLooks, alpha = 0.05 }) {
     throw new RangeError(`Invalid alpha for O'Brien-Fleming: ${alpha}`);
   }
 
-  const informationFraction = k / K;
-  const zCriticalNominal = normalQuantile(1 - a / 2);
-  const zCriticalEffective = zCriticalNominal / Math.sqrt(informationFraction);
-  const alphaSpentCumulative = Math.min(1, Math.max(0, erfc(zCriticalEffective / Math.SQRT2)));
-  const prevFraction = k > 1 ? (k - 1) / K : 0;
-  const alphaSpentPrevious =
-    prevFraction > 0
-      ? Math.min(1, Math.max(0, erfc((zCriticalNominal / Math.sqrt(prevFraction)) / Math.SQRT2)))
-      : 0;
-  const alphaSpentIncremental = Math.max(0, alphaSpentCumulative - alphaSpentPrevious);
+  const schedule = computeObrienFlemingSchedule({ maxLooks: K, alpha: a });
+  const idx = k - 1;
 
   return {
     method: 'obrien-fleming',
     look: k,
     maxLooks: K,
-    informationFraction: roundTo(informationFraction, 6),
+    informationFraction: roundTo(schedule.informationFractions[idx], 6),
     nominalAlpha: roundTo(a, 6),
-    zCriticalNominal: roundTo(zCriticalNominal, 6),
-    zCriticalEffective: roundTo(zCriticalEffective, 6),
-    alphaSpentCumulative: roundTo(alphaSpentCumulative, 8),
-    alphaSpentIncremental: roundTo(alphaSpentIncremental, 8),
+    zCriticalNominal: roundTo(schedule.zCriticalNominal, 6),
+    zCriticalEffective: roundTo(schedule.zCriticals[idx], 6),
+    alphaSpentCumulative: roundTo(schedule.alphaSpentCumulative[idx], 8),
+    alphaSpentIncremental: roundTo(schedule.alphaSpentIncremental[idx], 8),
   };
 }
 
@@ -922,6 +1073,75 @@ function invokeCrewFoundryPowerSrm(payload, opts = {}) {
   }
 }
 
+/**
+ * Exact normal-approximation two-proportion sample size calculator supporting
+ * arbitrary allocation ratios (`expectedSplit` = treatment traffic share r_T in (0, 1),
+ * control traffic share r_C = 1 - r_T).
+ *
+ * Uses allocation-weighted pooled null proportion pBar = r_C * p1 + r_T * p2:
+ *   sigma0 = sqrt(pBar * (1 - pBar) * (1 / r_C + 1 / r_T))
+ *   sigma1 = sqrt(p1 * (1 - p1) / r_C + p2 * (1 - p2) / r_T)
+ *   N_total = ((z_{1 - alpha/2} * sigma0 + z_{power} * sigma1) / |p2 - p1|)^2
+ *   n_control = ceil(N_total * r_C), n_treatment = ceil(N_total * r_T)
+ */
+function computeRequiredSampleSizes({
+  baselineRate,
+  mdeRelative,
+  alpha = 0.05,
+  power = 0.80,
+  expectedSplit = 0.5,
+} = {}) {
+  const p1 = Number(baselineRate);
+  const mde = Math.abs(Number(mdeRelative));
+  const a = Number(alpha);
+  const pw = Number(power);
+  const rT = Number(expectedSplit);
+  if (
+    !Number.isFinite(p1) ||
+    p1 <= 0 ||
+    p1 >= 1 ||
+    !Number.isFinite(mde) ||
+    mde <= 0 ||
+    !Number.isFinite(a) ||
+    a <= 0 ||
+    a >= 1 ||
+    !Number.isFinite(pw) ||
+    pw <= 0 ||
+    pw >= 1 ||
+    !Number.isFinite(rT) ||
+    rT <= 0 ||
+    rT >= 1
+  ) {
+    return null;
+  }
+
+  const p2 = Math.min(0.999999, Math.max(0.000001, p1 * (1 + mde)));
+  const delta = Math.abs(p2 - p1);
+  if (delta <= 0) return null;
+
+  const rC = 1 - rT;
+  const zAlpha = normalQuantile(1 - a / 2);
+  const zBeta = normalQuantile(pw);
+  const pBar = rC * p1 + rT * p2;
+  const seNullUnit = Math.sqrt((pBar * (1 - pBar)) / (rC * rT));
+  const seAltUnit = Math.sqrt((p1 * (1 - p1)) / rC + (p2 * (1 - p2)) / rT);
+  const num = zAlpha * seNullUnit + zBeta * seAltUnit;
+  const totalExact = (num * num) / (delta * delta);
+  if (!Number.isFinite(totalExact) || totalExact <= 0) return null;
+
+  const requiredControlN = Math.max(1, Math.ceil(totalExact * rC));
+  const requiredTreatmentN = Math.max(1, Math.ceil(totalExact * rT));
+  const totalRequiredN = requiredControlN + requiredTreatmentN;
+  const requiredPerArm = Math.ceil(totalRequiredN / 2);
+
+  return {
+    requiredControlN,
+    requiredTreatmentN,
+    totalRequiredN,
+    requiredPerArm,
+  };
+}
+
 function computeAchievedPower({ p1, mdeRelative, controlN, treatmentN, zCritical }) {
   if (
     !Number.isFinite(p1) ||
@@ -936,7 +1156,8 @@ function computeAchievedPower({ p1, mdeRelative, controlN, treatmentN, zCritical
   }
   const p2 = Math.min(0.999999, Math.max(0.000001, p1 * (1 + mdeRelative)));
   const delta = Math.abs(p2 - p1);
-  const pBar = (p1 + p2) / 2;
+  if (delta <= 0) return null;
+  const pBar = (controlN * p1 + treatmentN * p2) / (controlN + treatmentN);
   const seNull = Math.sqrt(pBar * (1 - pBar) * (1 / controlN + 1 / treatmentN));
   const seAlt = Math.sqrt((p1 * (1 - p1)) / controlN + (p2 * (1 - p2)) / treatmentN);
   if (seAlt <= 0) return null;
@@ -1031,18 +1252,53 @@ function runPowerSrm(params = {}, opts = {}) {
         ? localEval.controlRate
         : null;
 
-  const localRequiredPerArm =
+  const localSampleSizes =
     baselineForPower !== null && baselineForPower > 0 && baselineForPower < 1
-      ? computeRequiredSampleSize({ baselineRate: baselineForPower, mdeRelative, alpha, power })
+      ? computeRequiredSampleSizes({
+          baselineRate: baselineForPower,
+          mdeRelative,
+          alpha,
+          power,
+          expectedSplit,
+        })
       : null;
 
-  // Merge Foundry WASM numbers if present and valid; always guarantee finite outputs.
+  // Merge Foundry WASM numbers if present and valid; always guarantee finite outputs
+  // and exact asymmetric per-arm sizing when expectedSplit !== 0.5.
+  let requiredControlN = localSampleSizes ? localSampleSizes.requiredControlN : null;
+  let requiredTreatmentN = localSampleSizes ? localSampleSizes.requiredTreatmentN : null;
+  if (foundryData) {
+    const fCtrl = Number(foundryData.requiredControlN);
+    const fTreat = Number(foundryData.requiredTreatmentN);
+    const fPerArm = Number(foundryData.requiredPerArm);
+    if (Number.isFinite(fCtrl) && fCtrl > 0 && Number.isFinite(fTreat) && fTreat > 0) {
+      requiredControlN = Math.ceil(fCtrl);
+      requiredTreatmentN = Math.ceil(fTreat);
+    } else if (Math.abs(expectedSplit - 0.5) < 1e-12 && Number.isFinite(fPerArm) && fPerArm > 0) {
+      requiredControlN = Math.ceil(fPerArm);
+      requiredTreatmentN = Math.ceil(fPerArm);
+    }
+  }
+  const totalRequiredN =
+    requiredControlN !== null && requiredTreatmentN !== null ? requiredControlN + requiredTreatmentN : null;
   const requiredPerArm =
-    foundryData && Number.isFinite(Number(foundryData.requiredPerArm)) && Number(foundryData.requiredPerArm) > 0
-      ? Math.ceil(Number(foundryData.requiredPerArm))
-      : localRequiredPerArm;
+    totalRequiredN !== null
+      ? Math.ceil(totalRequiredN / 2)
+      : localSampleSizes
+        ? localSampleSizes.requiredPerArm
+        : null;
 
   if (!hasCounts) {
+    const requiredControlNAtLook =
+      sequential && requiredControlN !== null ? Math.ceil(requiredControlN * sequential.informationFraction) : null;
+    const requiredTreatmentNAtLook =
+      sequential && requiredTreatmentN !== null
+        ? Math.ceil(requiredTreatmentN * sequential.informationFraction)
+        : null;
+    const totalRequiredNAtLook =
+      requiredControlNAtLook !== null && requiredTreatmentNAtLook !== null
+        ? requiredControlNAtLook + requiredTreatmentNAtLook
+        : null;
     const out = {
       ok: true,
       command: 'power-srm',
@@ -1055,13 +1311,17 @@ function runPowerSrm(params = {}, opts = {}) {
       powerTarget: roundTo(power, 6),
       expectedSplit: roundTo(expectedSplit, 6),
       requiredPerArm,
-      totalRequiredN: requiredPerArm !== null ? requiredPerArm * 2 : null,
+      requiredControlN,
+      requiredTreatmentN,
+      totalRequiredN,
       ...(sequential
         ? {
             sequential: {
               ...sequential,
-              requiredPerArmAtLook:
-                requiredPerArm !== null ? Math.ceil(requiredPerArm * sequential.informationFraction) : null,
+              requiredPerArmAtLook: totalRequiredNAtLook !== null ? Math.ceil(totalRequiredNAtLook / 2) : null,
+              requiredControlNAtLook,
+              requiredTreatmentNAtLook,
+              totalRequiredNAtLook,
             },
           }
         : {}),
@@ -1113,8 +1373,13 @@ function runPowerSrm(params = {}, opts = {}) {
         }
       : localEval.srm;
 
-  const minArmN = Math.min(controlN, treatmentN);
-  const powerMet = requiredPerArm !== null && requiredPerArm > 0 && minArmN >= requiredPerArm;
+  const powerMet =
+    requiredControlN !== null &&
+    requiredTreatmentN !== null &&
+    requiredControlN > 0 &&
+    requiredTreatmentN > 0 &&
+    controlN >= requiredControlN &&
+    treatmentN >= requiredTreatmentN;
 
   const seDiff =
     controlN > 0 && treatmentN > 0
@@ -1129,9 +1394,20 @@ function runPowerSrm(params = {}, opts = {}) {
   let peekingBlocked = false;
 
   if (sequential) {
-    const requiredPerArmAtLook =
-      requiredPerArm !== null ? Math.ceil(requiredPerArm * sequential.informationFraction) : null;
-    const interimPowerMet = requiredPerArmAtLook !== null && minArmN >= requiredPerArmAtLook;
+    const requiredControlNAtLook =
+      requiredControlN !== null ? Math.ceil(requiredControlN * sequential.informationFraction) : null;
+    const requiredTreatmentNAtLook =
+      requiredTreatmentN !== null ? Math.ceil(requiredTreatmentN * sequential.informationFraction) : null;
+    const totalRequiredNAtLook =
+      requiredControlNAtLook !== null && requiredTreatmentNAtLook !== null
+        ? requiredControlNAtLook + requiredTreatmentNAtLook
+        : null;
+    const requiredPerArmAtLook = totalRequiredNAtLook !== null ? Math.ceil(totalRequiredNAtLook / 2) : null;
+    const interimPowerMet =
+      requiredControlNAtLook !== null &&
+      requiredTreatmentNAtLook !== null &&
+      controlN >= requiredControlNAtLook &&
+      treatmentN >= requiredTreatmentNAtLook;
     effectiveZCrit = sequential.zCriticalEffective;
     effectiveAlpha = sequential.alphaSpentCumulative;
 
@@ -1144,6 +1420,9 @@ function runPowerSrm(params = {}, opts = {}) {
     sequentialOut = {
       ...sequential,
       requiredPerArmAtLook,
+      requiredControlNAtLook,
+      requiredTreatmentNAtLook,
+      totalRequiredNAtLook,
       interimPowerMet,
       boundaryCrossed,
       ciAdjusted,
@@ -1226,7 +1505,11 @@ function runPowerSrm(params = {}, opts = {}) {
     effectiveAlpha: roundTo(effectiveAlpha, 8),
     powerTarget: roundTo(power, 6),
     achievedPower,
+    expectedSplit: roundTo(expectedSplit, 6),
     requiredPerArm,
+    requiredControlN,
+    requiredTreatmentN,
+    totalRequiredN,
     powerMet,
     peekingBlocked,
     absoluteLift,
@@ -3078,7 +3361,9 @@ module.exports = {
   scrubValue,
   formatBoundedJson,
   parseLooksSpec,
+  computeObrienFlemingSchedule,
   computeObrienFlemingBoundary,
+  computeRequiredSampleSizes,
   runDuckDbReadOnlyJson,
   runPowerSrm,
   runCuped,

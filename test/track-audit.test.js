@@ -535,3 +535,117 @@ test('track-audit hardening: non-object JSONL leaks HARD_BLOCK, EXTRA_SECRET key
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// ===========================================================================
+// 5. Tier 1 Edge Cases: React useRef guard detection (guarded vs unguarded)
+// ===========================================================================
+
+test('track-audit Tier 1: React useRef guard detection accepts conditional ref guards and flags bare DOM refs & missing deps', () => {
+  const tmp = makeTempDir('mu-track-useref-');
+  try {
+    const srcDir = path.join(tmp, 'src');
+    fs.mkdirSync(srcDir, { recursive: true });
+
+    // 1. Guarded with `if (trackedRef.current) return;`
+    fs.writeFileSync(
+      path.join(srcDir, 'guarded_early_return.tsx'),
+      [
+        'import { useEffect, useRef } from "react";',
+        'export function GuardedEarly({ id }: { id: string }) {',
+        '  const trackedRef = useRef(false);',
+        '  useEffect(() => {',
+        '    if (trackedRef.current) return;',
+        '    trackedRef.current = true;',
+        '    analytics.track("page_viewed", { schemaVersion: 1, idempotencyKey: `pv:${id}` });',
+        '  }, [id]);',
+        '  return null;',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    // 2. Guarded with non-*Ref variable name `if (!hasFired.current) { ... }`
+    fs.writeFileSync(
+      path.join(srcDir, 'guarded_custom_name.tsx'),
+      [
+        'import { useEffect, useRef } from "react";',
+        'export function GuardedCustom({ id }: { id: string }) {',
+        '  const hasFired = useRef(false);',
+        '  useEffect(() => {',
+        '    if (!hasFired.current) {',
+        '      hasFired.current = true;',
+        '      analytics.track("modal_opened", { schemaVersion: 1, idempotencyKey: `mo:${id}` });',
+        '    }',
+        '  }, [id]);',
+        '  return null;',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    // 3. Guarded with compound condition `if (ready && lastSent.current !== id)`
+    fs.writeFileSync(
+      path.join(srcDir, 'guarded_compound.tsx'),
+      [
+        'import React, { useRef } from "react";',
+        'export function GuardedCompound({ id, ready }: { id: string; ready: boolean }) {',
+        '  const lastSent = useRef<string | null>(null);',
+        '  React.useEffect(() => {',
+        '    if (ready && lastSent.current !== id) {',
+        '      lastSent.current = id;',
+        '      analytics.track("checkout_loaded", { schemaVersion: 2, idempotencyKey: `cl:${id}` });',
+        '    }',
+        '  }, [id, ready]);',
+        '  return null;',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    // 4. UNGUARDED: bare DOM ref `inputRef.current?.focus()` is NOT a single-fire guard!
+    fs.writeFileSync(
+      path.join(srcDir, 'unguarded_dom_ref.tsx'),
+      [
+        'import { useEffect, useRef } from "react";',
+        'export function UnguardedDomRef({ id }: { id: string }) {',
+        '  const inputRef = useRef<HTMLInputElement>(null);',
+        '  useEffect(() => {',
+        '    inputRef.current?.focus();',
+        '    analytics.track("search_opened", { schemaVersion: 1, idempotencyKey: `so:${id}` });',
+        '  }, [id]);',
+        '  return null;',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    // 5. UNGUARDED: missing dependency array (`useEffect(() => { ... })`)
+    fs.writeFileSync(
+      path.join(srcDir, 'unguarded_no_deps.jsx'),
+      [
+        'import React from "react";',
+        'export function UnguardedNoDeps({ id }) {',
+        '  React.useEffect(() => {',
+        '    analytics.track("banner_shown", { schemaVersion: 1, idempotencyKey: `bs:${id}` });',
+        '  });',
+        '  return null;',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const out = trackAudit.runScanCode({ targetPath: 'src' }, { cwd: tmp });
+    assert.equal(out.summary.filesScanned, 5);
+    assert.equal(out.summary.emittersFound, 5);
+    assert.equal(out.summary.reactUseEffectDoubleFireCount, 2, 'exactly the 2 unguarded components must be flagged');
+
+    const doubleFireFindings = out.findings.filter((f) => f.code === 'react_useeffect_double_fire');
+    const flaggedFiles = doubleFireFindings.map((f) => path.basename(f.file)).sort();
+    assert.deepEqual(flaggedFiles, ['unguarded_dom_ref.tsx', 'unguarded_no_deps.jsx']);
+
+    const noDepsFinding = doubleFireFindings.find((f) => f.file.endsWith('unguarded_no_deps.jsx'));
+    assert.match(noDepsFinding.message, /without dependency array/i);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

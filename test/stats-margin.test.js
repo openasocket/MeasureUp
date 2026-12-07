@@ -1264,3 +1264,453 @@ test('stats-margin hardening: UTF-8 stdout/stderr strictly <= 8192 bytes (incl. 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// ===========================================================================
+// 7. Tier 1 Edge Cases: Asymmetric Splits, Calibrated O'Brien-Fleming,
+//    Extreme Conversion Rates, runCuped, runCohort, and runCogs SQLite Fixtures
+// ===========================================================================
+
+test('power-srm Tier 1: asymmetric splits (expectedSplit !== 0.5) compute exact per-arm & total sample sizes and gate power accurately', () => {
+  const tmp = makeTempDir('mu-asym-split-');
+  try {
+    const env = makeIsolatedEnv(tmp);
+
+    // 20/80 treatment/control split (expectedSplit = 0.2):
+    // Exact Kelsey/Fleiss normal approx for p0=0.10, mde=0.15, alpha=0.05, power=0.80:
+    // nControl = 16479, nTreatment = 4120, total = 20599 (vs 50/50 total = 13386)
+    const plan20 = statsMargin.runPowerSrm(
+      { p0: 0.1, mde: 0.15, alpha: 0.05, power: 0.8, expectedSplit: 0.2 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(plan20.requiredControlN, 16479);
+    assert.equal(plan20.requiredTreatmentN, 4120);
+    assert.equal(plan20.totalRequiredN, 20599);
+    assert.ok(plan20.totalRequiredN > 13386, 'unequal 80/20 split requires strictly larger total N than 50/50');
+    assert.ok(
+      Math.abs(plan20.requiredTreatmentN / plan20.totalRequiredN - 0.2) < 0.001,
+      'treatment share matches expectedSplit=0.2'
+    );
+
+    // 80/20 treatment/control split (expectedSplit = 0.8):
+    // Variance differs between p1=0.10 and p2=0.115 so 0.8 split != 0.2 split total N
+    const plan80 = statsMargin.runPowerSrm(
+      { p0: 0.1, mde: 0.15, alpha: 0.05, power: 0.8, expectedSplit: 0.8 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(plan80.requiredControlN, 4243);
+    assert.equal(plan80.requiredTreatmentN, 16971);
+    assert.equal(plan80.totalRequiredN, 21214);
+    assert.notEqual(plan80.totalRequiredN, plan20.totalRequiredN);
+
+    // Full evaluation at exact 80/20 required counts meets power (>= 0.80) and passes SRM
+    const powered20 = statsMargin.runPowerSrm(
+      {
+        controlN: 16500,
+        controlConversions: 1650,
+        treatmentN: 4125,
+        treatmentConversions: 480,
+        p0: 0.1,
+        mde: 0.15,
+        expectedSplit: 0.2,
+      },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(powered20.srm.srmPassed, true);
+    assert.equal(powered20.requiredControlN, 16479);
+    assert.equal(powered20.requiredTreatmentN, 4120);
+    assert.equal(powered20.totalRequiredN, 20599);
+    assert.equal(powered20.powerMet, true, '80/20 arm counts meeting per-arm thresholds must pass powerMet');
+    assert.ok(powered20.achievedPower >= 0.8, `achievedPower (${powered20.achievedPower}) must be >= 0.80`);
+    assert.equal(powered20.verdict, 'winner');
+    assert.equal(powered20.gate, 'PASS');
+
+    // Underpowered unequal split (control short of 16479 even though > 6693!) must be blocked
+    const shortControl = statsMargin.runPowerSrm(
+      {
+        controlN: 12000,
+        controlConversions: 1200,
+        treatmentN: 3000,
+        treatmentConversions: 375,
+        p0: 0.1,
+        mde: 0.15,
+        expectedSplit: 0.2,
+      },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(shortControl.srm.srmPassed, true);
+    assert.equal(shortControl.powerMet, false);
+    assert.equal(shortControl.peekingBlocked, true);
+    assert.equal(shortControl.verdict, 'underpowered');
+    assert.equal(shortControl.gate, 'INSUFFICIENT_POWER');
+
+    // Sequential 2/4 look with unequal 80/20 split scales per-arm interim counts properly
+    const seq20 = statsMargin.runPowerSrm(
+      {
+        controlN: 8250,
+        controlConversions: 825,
+        treatmentN: 2065,
+        treatmentConversions: 245,
+        p0: 0.1,
+        mde: 0.15,
+        expectedSplit: 0.2,
+        looks: '2/4',
+      },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(seq20.sequential.requiredControlNAtLook, Math.ceil(16479 * 0.5));
+    assert.equal(seq20.sequential.requiredTreatmentNAtLook, Math.ceil(4120 * 0.5));
+    assert.equal(seq20.sequential.interimPowerMet, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('power-srm Tier 1: O\'Brien-Fleming final look uses exact calibrated boundary (> z_nominal) and preserves overall alpha', () => {
+  const zNom05 = 1.959964;
+  // Single look (1/1) equals nominal z_{1-alpha/2}
+  const single = statsMargin.computeObrienFlemingBoundary({ look: 1, maxLooks: 1, alpha: 0.05 });
+  assert.ok(Math.abs(single.zCriticalEffective - zNom05) < 1e-5);
+  assert.equal(single.alphaSpentCumulative, 0.05);
+
+  // Multi-look final boundaries MUST be strictly larger than nominal z to avoid Type I error inflation
+  for (const K of [2, 3, 4, 5, 8]) {
+    let prevZ = Infinity;
+    let prevAlpha = 0;
+    for (let k = 1; k <= K; k += 1) {
+      const b = statsMargin.computeObrienFlemingBoundary({ look: k, maxLooks: K, alpha: 0.05 });
+      assert.ok(b.zCriticalEffective < prevZ, `K=${K} look ${k} zCrit must strictly decrease`);
+      assert.ok(b.alphaSpentCumulative >= prevAlpha, `K=${K} look ${k} cumulative alpha must be monotone`);
+      prevZ = b.zCriticalEffective;
+      prevAlpha = b.alphaSpentCumulative;
+    }
+    const finalLook = statsMargin.computeObrienFlemingBoundary({ look: K, maxLooks: K, alpha: 0.05 });
+    assert.ok(
+      finalLook.zCriticalEffective > zNom05 + 0.005,
+      `K=${K} final look boundary (${finalLook.zCriticalEffective}) must exceed nominal ${zNom05}`
+    );
+    assert.ok(Math.abs(finalLook.alphaSpentCumulative - 0.05) < 1e-6);
+  }
+
+  // Test K=4 look 4/4 rejection edge: z ≈ 1.98 clears nominal 1.96 but MUST NOT cross calibrated 2.01409
+  const tmp = makeTempDir('mu-obf-final-');
+  try {
+    const env = makeIsolatedEnv(tmp);
+    // control: 700/7000 (10.00%), treatment: 772/7000 (11.0286%) -> z ≈ 1.9813 (between 1.96 and 2.0141)
+    const borderline = statsMargin.runPowerSrm(
+      {
+        controlN: 7000,
+        controlConversions: 700,
+        treatmentN: 7000,
+        treatmentConversions: 772,
+        p0: 0.1,
+        mde: 0.15,
+        looks: '4/4',
+      },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.ok(borderline.zStat > 1.96 && borderline.zStat < 2.01409);
+    assert.equal(borderline.sequential.boundaryCrossed, false, 'z in (1.96, 2.0141) must NOT reject at OBF look 4/4');
+    assert.equal(borderline.verdict, 'no_lift');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('power-srm Tier 1: extreme conversion rates (near 0, near 1, 0% and 100%) stay finite without NaN/Infinity', () => {
+  const tmp = makeTempDir('mu-extreme-rates-');
+  try {
+    const env = makeIsolatedEnv(tmp);
+
+    // Near-0 baseline rate (0.01%)
+    const nearZeroPlan = statsMargin.runPowerSrm(
+      { p0: 0.0001, mde: 0.2, alpha: 0.05, power: 0.8 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.ok(Number.isInteger(nearZeroPlan.requiredControlN) && nearZeroPlan.requiredControlN > 1000000);
+    assert.equal(nearZeroPlan.totalRequiredN, nearZeroPlan.requiredControlN + nearZeroPlan.requiredTreatmentN);
+
+    // Near-1 baseline rate (99.5%) with small relative MDE (0.3% -> 99.7985%)
+    const nearOnePlan = statsMargin.runPowerSrm(
+      { p0: 0.995, mde: 0.003, alpha: 0.05, power: 0.8 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.ok(Number.isInteger(nearOnePlan.requiredControlN) && nearOnePlan.requiredControlN > 100);
+    assert.equal(nearOnePlan.gate, 'PASS');
+
+    // Near-1 baseline rate where p0 * (1 + mde) > 1 clamps cleanly to 0.999999 without NaN
+    const clampedPlan = statsMargin.runPowerSrm(
+      { p0: 0.99, mde: 0.15, alpha: 0.05, power: 0.8, expectedSplit: 0.3 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.ok(Number.isInteger(clampedPlan.requiredControlN) && clampedPlan.requiredControlN > 0);
+    assert.ok(Number.isInteger(clampedPlan.requiredTreatmentN) && clampedPlan.requiredTreatmentN > 0);
+
+    // Zero conversions in both arms (0/2000 vs 0/2000)
+    const zeroBoth = statsMargin.runPowerSrm(
+      { controlN: 2000, controlConversions: 0, treatmentN: 2000, treatmentConversions: 0, mde: 0.15 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(zeroBoth.controlRate, 0);
+    assert.equal(zeroBoth.treatmentRate, 0);
+    assert.equal(zeroBoth.zStat, 0);
+    assert.equal(zeroBoth.pValue, 1);
+    assert.equal(zeroBoth.relativeLift, null);
+    assert.equal(zeroBoth.requiredPerArm, null);
+    assert.equal(zeroBoth.verdict, 'underpowered');
+    assert.equal(JSON.stringify(zeroBoth).includes('NaN'), false);
+
+    // 100% conversions in both arms (2000/2000 vs 2000/2000)
+    const allBoth = statsMargin.runPowerSrm(
+      { controlN: 2000, controlConversions: 2000, treatmentN: 2000, treatmentConversions: 2000, mde: 0.15 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(allBoth.controlRate, 1);
+    assert.equal(allBoth.treatmentRate, 1);
+    assert.equal(allBoth.zStat, 0);
+    assert.equal(allBoth.pValue, 1);
+    assert.equal(allBoth.requiredPerArm, null);
+    assert.equal(JSON.stringify(allBoth).includes('NaN'), false);
+
+    // 0 conversions in control vs positive conversions in treatment with explicit p0
+    const zeroCtrl = statsMargin.runPowerSrm(
+      { controlN: 1000, controlConversions: 0, treatmentN: 1000, treatmentConversions: 12, p0: 0.005, mde: 0.5 },
+      { cwd: tmp, env, localOnly: true }
+    );
+    assert.equal(zeroCtrl.controlRate, 0);
+    assert.equal(zeroCtrl.treatmentRate, 0.012);
+    assert.equal(zeroCtrl.relativeLift, null);
+    assert.ok(Number.isFinite(zeroCtrl.zStat) && zeroCtrl.zStat > 3);
+    assert.ok(Number.isFinite(zeroCtrl.pValue) && zeroCtrl.pValue < 0.01);
+    assert.equal(JSON.stringify(zeroCtrl).includes('NaN'), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('cuped Tier 1 edge cases: negative correlation, constant postMetric, unequal split SRM, harm PUSHBACK, and insufficient rows', () => {
+  const tmp = makeTempDir('mu-cuped-edges-');
+  try {
+    // 1. Negative correlation (theta < 0) still achieves strong variance reduction
+    const negRows = [];
+    for (let i = 0; i < 80; i += 1) {
+      const pre = 10 + ((i * 29) % 100);
+      const arm = i % 2 === 0 ? 'control' : 'treatment';
+      const noise = ((i * 7) % 5) - 2;
+      const post = 200 - 1.2 * pre + noise + (arm === 'treatment' ? 5.0 : 0);
+      negRows.push({ group: arm, x: pre, y: post });
+    }
+    const negOut = statsMargin.runCuped({ rows: negRows }, { cwd: tmp });
+    assert.ok(negOut.theta < -1.0, `expected negative theta, got ${negOut.theta}`);
+    assert.ok(negOut.correlationR < -0.95);
+    assert.ok(negOut.varianceReductionPct > 95);
+    assert.equal(negOut.verdict, 'winner');
+    assert.equal(negOut.gate, 'PASS');
+
+    // 2. Significant negative treatment effect (harm) -> verdict='no_lift', gate='PUSHBACK'
+    const harmRows = [];
+    for (let i = 0; i < 80; i += 1) {
+      const pre = 20 + ((i * 19) % 80);
+      const arm = i % 2 === 0 ? 'A' : 'B';
+      const post = 0.8 * pre + ((i * 3) % 3) + (arm === 'B' ? -8.0 : 0);
+      harmRows.push({ arm, pre_metric: pre, post_metric: post });
+    }
+    const harmOut = statsMargin.runCuped({ rows: harmRows }, { cwd: tmp });
+    assert.ok(harmOut.adjusted.lift < -6);
+    assert.ok(harmOut.adjusted.ci95[1] < 0);
+    assert.equal(harmOut.verdict, 'no_lift');
+    assert.equal(harmOut.gate, 'PUSHBACK');
+
+    // 3. Constant postMetric (zero post variance) -> se=0, zStat=0, pValue=1, no NaN
+    const constPost = [
+      { arm: 'control', preMetric: 1, postMetric: 5 },
+      { arm: 'control', preMetric: 2, postMetric: 5 },
+      { arm: 'control', preMetric: 3, postMetric: 5 },
+      { arm: 'treatment', preMetric: 1, postMetric: 5 },
+      { arm: 'treatment', preMetric: 2, postMetric: 5 },
+      { arm: 'treatment', preMetric: 3, postMetric: 5 },
+    ];
+    const constOut = statsMargin.runCuped({ rows: constPost }, { cwd: tmp });
+    assert.equal(constOut.adjusted.se, 0);
+    assert.equal(constOut.adjusted.zStat, 0);
+    assert.equal(constOut.adjusted.pValue, 1);
+    assert.equal(JSON.stringify(constOut).includes('NaN'), false);
+
+    // 4. Unequal 80/20 split passes SRM when expectedSplit=0.2
+    const asymRows = [];
+    for (let i = 0; i < 100; i += 1) {
+      const arm = i < 80 ? 'control' : 'treatment';
+      const pre = 10 + (i % 50);
+      asymRows.push({ arm, preMetric: pre, postMetric: 0.9 * pre + (arm === 'treatment' ? 3 : 0) });
+    }
+    const asymOut = statsMargin.runCuped({ rows: asymRows, expectedSplit: 0.2 }, { cwd: tmp });
+    assert.equal(asymOut.srm.srmPassed, true);
+    assert.equal(asymOut.verdict, 'winner');
+
+    // 5. Fewer than 2 observations per arm throws descriptive error
+    assert.throws(
+      () =>
+        statsMargin.runCuped(
+          {
+            rows: [
+              { arm: 'control', preMetric: 1, postMetric: 2 },
+              { arm: 'treatment', preMetric: 1, postMetric: 3 },
+              { arm: 'treatment', preMetric: 2, postMetric: 4 },
+            ],
+          },
+          { cwd: tmp }
+        ),
+      /at least 2 valid observations per arm/i
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('cohort Tier 1 edge cases: week/month granularity, pre-signup events ignored, earliest signup & duplicate events deduplicated', () => {
+  const tmp = makeTempDir('mu-cohort-edges-');
+  try {
+    const rows = [
+      // u1 has two signup dates (2026-01-05 and 2026-01-12): earliest (2026-01-05, Mon) must win
+      // plus a pre-signup event (2026-01-01, negative offset) that must be ignored
+      // plus duplicate same-week events (2026-01-12 and 2026-01-14) that must count once
+      { user_id: 'u1', signup_date: '2026-01-12', event_date: '2026-01-12' },
+      { user_id: 'u1', signup_date: '2026-01-05', event_date: '2026-01-01' },
+      { user_id: 'u1', signup_date: '2026-01-05', event_date: '2026-01-12' },
+      { user_id: 'u1', signup_date: '2026-01-05', event_date: '2026-01-14' },
+      { user_id: 'u1', signup_date: '2026-01-05', event_date: '2026-02-02' },
+      // u2 signs up same week (2026-01-07, Wed -> bucket 2026-01-05), no later activity
+      { user_id: 'u2', signup_date: '2026-01-07', event_date: '2026-01-07' },
+      // u3 signs up Feb (2026-02-10), active March (2026-03-15 -> m1)
+      { user_id: 'u3', signup_date: '2026-02-10', event_date: '2026-03-15' },
+    ];
+
+    // Weekly granularity (pure-JS)
+    const weekPure = statsMargin.runCohort(
+      { rows, granularity: 'week', periods: [1, 4], pureJs: true },
+      { cwd: tmp }
+    );
+    assert.equal(weekPure.granularity, 'week');
+    assert.equal(weekPure.totalUsers, 3);
+    const jan5Cohort = weekPure.cohorts.find((c) => c.cohort === '2026-01-05');
+    assert.ok(jan5Cohort, 'expected Monday bucket 2026-01-05');
+    assert.equal(jan5Cohort.cohortSize, 2);
+    assert.equal(jan5Cohort.retention.w1, 50);
+    assert.equal(jan5Cohort.retention.w4, 50);
+
+    // Monthly granularity (pure-JS)
+    const monthPure = statsMargin.runCohort(
+      { rows, granularity: 'month', periods: [1], pureJs: true },
+      { cwd: tmp }
+    );
+    assert.equal(monthPure.granularity, 'month');
+    const janMonth = monthPure.cohorts.find((c) => c.cohort === '2026-01-01');
+    const febMonth = monthPure.cohorts.find((c) => c.cohort === '2026-02-01');
+    assert.equal(janMonth.cohortSize, 2);
+    assert.equal(janMonth.retention.m1, 50);
+    assert.equal(febMonth.cohortSize, 1);
+    assert.equal(febMonth.retention.m1, 100);
+
+    // Real DuckDB parity for week and month granularity when duckdb is installed
+    const realDuckDb = findExecutableOnPath('duckdb', process.env);
+    if (realDuckDb) {
+      const realEnv = makeIsolatedEnv(tmp, { PATH: path.dirname(realDuckDb) });
+      const weekDuck = statsMargin.runCohort(
+        { rows, granularity: 'week', periods: [1, 4], enclave: true },
+        { cwd: tmp, env: realEnv }
+      );
+      assert.equal(weekDuck.engine, 'duckdb');
+      assert.deepEqual(weekDuck.cohorts, weekPure.cohorts);
+
+      const monthDuck = statsMargin.runCohort(
+        { rows, granularity: 'month', periods: [1], enclave: true },
+        { cwd: tmp, env: realEnv }
+      );
+      assert.equal(monthDuck.engine, 'duckdb');
+      assert.deepEqual(monthDuck.cohorts, monthPure.cohorts);
+    }
+
+    // Empty / invalid rows throw descriptive error
+    assert.throws(
+      () => statsMargin.runCohort({ rows: [{ user_id: '', signup_date: 'bad', event_date: '2026-01-01' }], pureJs: true }, { cwd: tmp }),
+      /at least 1 valid row/i
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('cogs Tier 1: real SQLite fixture read strictly read-only (zero byte mutation, $0.00 local tokens, auto-discovery)', () => {
+  const sqlite3Bin = findExecutableOnPath('sqlite3', process.env);
+  if (!sqlite3Bin) return; // Skip cleanly only on hosts without sqlite3 CLI
+
+  const tmp = makeTempDir('mu-cogs-sqlite-');
+  try {
+    const env = makeIsolatedEnv(tmp, { PATH: path.dirname(sqlite3Bin) });
+    const dbPath = path.join(env.CREW_CONFIG_DIR, 'telemetry.sqlite');
+    const schemaAndSeedSql = [
+      'CREATE TABLE llm_usage (',
+      '  model TEXT,',
+      '  fresh_input INTEGER,',
+      '  cache_read INTEGER,',
+      '  cache_write INTEGER,',
+      '  output_tokens INTEGER,',
+      '  reasoning_tokens INTEGER,',
+      '  local_control_plane_tokens INTEGER,',
+      '  estimated_harness_tokens_saved INTEGER,',
+      '  cost_usd REAL',
+      ');',
+      "INSERT INTO llm_usage VALUES ('claude-sonnet-4-6', 1000000, 500000, 200000, 100000, 0, 0, 50000, 5.40);",
+      "INSERT INTO llm_usage VALUES ('gpt-5', 400000, 200000, 0, 100000, 50000, 0, 25000, 2.025);",
+      "INSERT INTO llm_usage VALUES ('ollama/qwen3:8b', 300000, 0, 0, 100000, 0, 100000, 250000, 0.0);",
+    ].join('\n');
+
+    const mk = spawnSync(sqlite3Bin, [dbPath, schemaAndSeedSql], { encoding: 'utf8', shell: false });
+    assert.equal(mk.status, 0, mk.stderr);
+
+    const beforeSha = crypto.createHash('sha256').update(fs.readFileSync(dbPath)).digest('hex');
+    if (process.platform !== 'win32') {
+      fs.chmodSync(dbPath, 0o444);
+    }
+
+    try {
+      // 1. Auto-discover $CREW_CONFIG_DIR/telemetry.sqlite strictly read-only
+      const autoOut = statsMargin.runCogs(
+        { revenuePerUnitUsd: 35, marginFloorPct: 70, ships: 2, verifiedValueTotal: 15 },
+        { cwd: tmp, env, enclave: true }
+      );
+      assert.equal(autoOut.sources.crewSqlite.present, true);
+      assert.equal(autoOut.sources.crewSqlite.readOnly, true);
+      assert.equal(autoOut.sources.crewSqlite.reader, 'sqlite3-ro');
+      assert.equal(autoOut.sources.crewSqlite.table, 'llm_usage');
+      assert.equal(autoOut.sources.crewSqlite.rowCount, 3);
+      // claude-sonnet-4-6: 1M*3 + 0.5M*0.3 + 0.2M*3.75 + 0.1M*15 = $5.40
+      // gpt-5: 0.4M*1.25 + 0.2M*0.125 + 0.1M*10 + 0.05M*10 = 0.5 + 0.025 + 1.0 + 0.5 = $2.025
+      // ollama/qwen3:8b: $0.00 (500,000 local tokens)
+      assert.equal(autoOut.waterfall.costsUsd.totalLlmCostUsd, 7.425);
+      assert.equal(autoOut.waterfall.tokens.localControlPlaneTokens, 500000);
+      assert.equal(autoOut.unitEconomics.estimatedHarnessTokensSaved, 325000);
+      assert.equal(autoOut.waterfall.costPerVerifiedShipUsd, 3.7125);
+      assert.equal(autoOut.unitEconomics.marginPositive, true);
+      assert.equal(autoOut.gate, 'PASS');
+
+      // 2. Explicit --crew-db via CLI subprocess with --enclave
+      const cliRes = runStatsMarginSubprocess(
+        ['cogs', '--crew-db', dbPath, '--ships', '2', '--revenue', '35', '--enclave'],
+        { cwd: tmp, env }
+      );
+      assert.equal(cliRes.status, 0, cliRes.stderr);
+      const cliOut = JSON.parse(cliRes.stdout);
+      assert.equal(cliOut.sources.crewSqlite.rowCount, 3);
+      assert.equal(cliOut.waterfall.costsUsd.totalLlmCostUsd, 7.425);
+    } finally {
+      if (process.platform !== 'win32') {
+        fs.chmodSync(dbPath, 0o644);
+      }
+    }
+
+    const afterSha = crypto.createHash('sha256').update(fs.readFileSync(dbPath)).digest('hex');
+    assert.equal(afterSha, beforeSha, 'SQLite ledger file must remain byte-for-byte identical after read-only cogs');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

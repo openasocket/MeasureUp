@@ -1303,10 +1303,13 @@ function findUnguardedUseEffectRanges(source, masked, ext) {
 
     const args = splitTopLevelArgs(source, masked, openParen, closeParen);
     const bodyMasked = args[0] ? args[0].masked : masked.slice(openParen + 1, closeParen);
-    // Check for explicit ref single-fire guard (e.g., `if (trackedRef.current) return; trackedRef.current = true;`)
+    // Check for explicit conditional ref single-fire guard (e.g., `if (trackedRef.current) return; trackedRef.current = true;`
+    // or `if (!hasTracked.current) { ... }` or `!sent.current && (...)`) — bare DOM ref usage like `inputRef.current.focus()`
+    // without a conditional check is NOT a deduplication guard.
     const hasRefGuard =
-      /\b[A-Za-z_$][\w$]*Ref\s*\.\s*current\b/.test(bodyMasked) ||
-      /\bif\s*\(\s*!?\s*[A-Za-z_$][\w$]*\s*\.\s*current\b/.test(bodyMasked);
+      /\bif\s*\([^)]*\b[A-Za-z_$][\w$]*\s*\.\s*current\b/.test(bodyMasked) ||
+      /\b[A-Za-z_$][\w$]*\s*\.\s*current\s*(?:&&|\|\||\?(?![.?]))/.test(bodyMasked) ||
+      /!\s*[A-Za-z_$][\w$]*\s*\.\s*current\s*&&/.test(bodyMasked);
 
     if (!hasRefGuard) {
       ranges.push({
