@@ -554,23 +554,47 @@ class Surface {
       }
     }
   }
+
+  blitRgba(srcRgba, srcW, srcH, dstX, dstY, clipCircle = null) {
+    const x0 = Math.round(dstX);
+    const y0 = Math.round(dstY);
+    for (let sy = 0; sy < srcH; sy++) {
+      const py = y0 + sy;
+      if (py < 0 || py >= this.height) continue;
+      for (let sx = 0; sx < srcW; sx++) {
+        const px = x0 + sx;
+        if (px < 0 || px >= this.width) continue;
+        const off = (sy * srcW + sx) * 4;
+        let alpha = srcRgba[off + 3] / 255;
+        if (alpha <= 0) continue;
+        if (clipCircle) {
+          const dist = Math.hypot(px + 0.5 - clipCircle.cx, py + 0.5 - clipCircle.cy) - clipCircle.r;
+          const mask = Math.max(0, Math.min(1, 0.5 - dist));
+          if (mask <= 0) continue;
+          alpha *= mask;
+        }
+        this.blendPixel(px, py, srcRgba[off], srcRgba[off + 1], srcRgba[off + 2], alpha);
+      }
+    }
+  }
 }
 
-function downsampleRgba(src, srcSize, dstSize) {
-  if (srcSize === dstSize) return src;
-  const dst = new Uint8Array(dstSize * dstSize * 4);
-  const ratio = srcSize / dstSize;
+function resizeRgba(src, srcW, srcH, dstW, dstH) {
+  if (srcW === dstW && srcH === dstH) return src;
+  const dst = new Uint8Array(dstW * dstH * 4);
+  const ratioX = srcW / dstW;
+  const ratioY = srcH / dstH;
 
-  for (let dy = 0; dy < dstSize; dy++) {
-    const sy0 = dy * ratio;
-    const sy1 = (dy + 1) * ratio;
+  for (let dy = 0; dy < dstH; dy++) {
+    const sy0 = dy * ratioY;
+    const sy1 = (dy + 1) * ratioY;
     const iy0 = Math.floor(sy0);
-    const iy1 = Math.min(srcSize, Math.ceil(sy1));
-    for (let dx = 0; dx < dstSize; dx++) {
-      const sx0 = dx * ratio;
-      const sx1 = (dx + 1) * ratio;
+    const iy1 = Math.min(srcH, Math.ceil(sy1));
+    for (let dx = 0; dx < dstW; dx++) {
+      const sx0 = dx * ratioX;
+      const sx1 = (dx + 1) * ratioX;
       const ix0 = Math.floor(sx0);
-      const ix1 = Math.min(srcSize, Math.ceil(sx1));
+      const ix1 = Math.min(srcW, Math.ceil(sx1));
 
       let rSum = 0;
       let gSum = 0;
@@ -583,7 +607,7 @@ function downsampleRgba(src, srcSize, dstSize) {
         for (let sx = ix0; sx < ix1; sx++) {
           const wx = Math.min(sx + 1, sx1) - Math.max(sx, sx0);
           const w = wx * wy;
-          const off = (sy * srcSize + sx) * 4;
+          const off = (sy * srcW + sx) * 4;
           const a = src[off + 3] / 255;
           rSum += src[off] * a * w;
           gSum += src[off + 1] * a * w;
@@ -593,7 +617,7 @@ function downsampleRgba(src, srcSize, dstSize) {
         }
       }
 
-      const out = (dy * dstSize + dx) * 4;
+      const out = (dy * dstW + dx) * 4;
       const finalA = wSum > 0 ? aSum / wSum : 0;
       if (aSum > 1e-6) {
         dst[out] = clampByte(rSum / aSum);
@@ -604,6 +628,224 @@ function downsampleRgba(src, srcSize, dstSize) {
     }
   }
   return dst;
+}
+
+function downsampleRgba(src, srcSize, dstSize) {
+  return resizeRgba(src, srcSize, srcSize, dstSize, dstSize);
+}
+
+function decodePng(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 33) {
+    throw new Error('decodePng requires a valid PNG Buffer');
+  }
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  for (let i = 0; i < 8; i++) {
+    if (buf[i] !== sig[i]) {
+      throw new Error('decodePng: invalid PNG signature');
+    }
+  }
+
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  const idatChunks = [];
+  let pos = 8;
+
+  while (pos + 12 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.subarray(pos + 4, pos + 8).toString('ascii');
+    const dataStart = pos + 8;
+    const dataEnd = dataStart + len;
+    if (dataEnd + 4 > buf.length) {
+      throw new Error(`decodePng: truncated chunk ${type}`);
+    }
+    const data = buf.subarray(dataStart, dataEnd);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+      interlace = data[12];
+    } else if (type === 'IDAT') {
+      idatChunks.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    pos = dataEnd + 4;
+  }
+
+  if (width <= 0 || height <= 0 || bitDepth !== 8 || interlace !== 0) {
+    throw new Error(`decodePng: unsupported PNG format (${width}x${height}, depth=${bitDepth}, interlace=${interlace})`);
+  }
+
+  const bppByType = { 0: 1, 2: 3, 4: 2, 6: 4 };
+  const bpp = bppByType[colorType];
+  if (!bpp) {
+    throw new Error(`decodePng: unsupported PNG colorType=${colorType}`);
+  }
+
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const stride = width * bpp;
+  const expectedLen = height * (stride + 1);
+  if (raw.length < expectedLen) {
+    throw new Error(`decodePng: decompressed length ${raw.length} < expected ${expectedLen}`);
+  }
+
+  const unfiltered = new Uint8Array(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const srcOff = y * (stride + 1) + 1;
+    const dstOff = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? unfiltered[dstOff + x - bpp] : 0;
+      const b = y > 0 ? unfiltered[dstOff - stride + x] : 0;
+      const c = x >= bpp && y > 0 ? unfiltered[dstOff - stride + x - bpp] : 0;
+      let val = raw[srcOff + x];
+      if (filter === 1) {
+        val = (val + a) & 0xff;
+      } else if (filter === 2) {
+        val = (val + b) & 0xff;
+      } else if (filter === 3) {
+        val = (val + ((a + b) >> 1)) & 0xff;
+      } else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        val = (val + pr) & 0xff;
+      } else if (filter !== 0) {
+        throw new Error(`decodePng: unsupported PNG filter type ${filter}`);
+      }
+      unfiltered[dstOff + x] = val;
+    }
+  }
+
+  if (colorType === 6) {
+    return { width, height, rgba: unfiltered };
+  }
+
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const dst = i * 4;
+    if (colorType === 2) {
+      rgba[dst] = unfiltered[i * 3];
+      rgba[dst + 1] = unfiltered[i * 3 + 1];
+      rgba[dst + 2] = unfiltered[i * 3 + 2];
+      rgba[dst + 3] = 255;
+    } else if (colorType === 4) {
+      const g = unfiltered[i * 2];
+      rgba[dst] = g;
+      rgba[dst + 1] = g;
+      rgba[dst + 2] = g;
+      rgba[dst + 3] = unfiltered[i * 2 + 1];
+    } else {
+      const g = unfiltered[i];
+      rgba[dst] = g;
+      rgba[dst + 1] = g;
+      rgba[dst + 2] = g;
+      rgba[dst + 3] = 255;
+    }
+  }
+  return { width, height, rgba };
+}
+
+function cropOpaqueBbox(img, alphaThreshold = 16) {
+  const { width, height, rgba } = img;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (rgba[(y * width + x) * 4 + 3] > alphaThreshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    return img;
+  }
+
+  const cw = maxX - minX + 1;
+  const ch = maxY - minY + 1;
+  const out = new Uint8Array(cw * ch * 4);
+  for (let y = 0; y < ch; y++) {
+    const srcStart = ((minY + y) * width + minX) * 4;
+    out.set(rgba.subarray(srcStart, srcStart + cw * 4), y * cw * 4);
+  }
+  return { width: cw, height: ch, rgba: out };
+}
+
+function knockOutUniformCornerBg(img, tolerance = 24) {
+  const { width, height, rgba } = img;
+  const out = new Uint8Array(rgba);
+  const bgR = out[0];
+  const bgG = out[1];
+  const bgB = out[2];
+  const bgA = out[3];
+  if (bgA === 0) return { width, height, rgba: out };
+
+  const visited = new Uint8Array(width * height);
+  const queue = new Int32Array(width * height);
+  let head = 0;
+  let tail = 0;
+  const enqueue = (x, y) => {
+    const idx = y * width + x;
+    if (visited[idx]) return;
+    const o = idx * 4;
+    if (
+      Math.abs(out[o] - bgR) <= tolerance &&
+      Math.abs(out[o + 1] - bgG) <= tolerance &&
+      Math.abs(out[o + 2] - bgB) <= tolerance
+    ) {
+      visited[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < width; x++) {
+    enqueue(x, 0);
+    enqueue(x, height - 1);
+  }
+  for (let y = 0; y < height; y++) {
+    enqueue(0, y);
+    enqueue(width - 1, y);
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    out[idx * 4 + 3] = 0;
+    const x = idx % width;
+    const y = (idx - x) / width;
+    if (x > 0) enqueue(x - 1, y);
+    if (x + 1 < width) enqueue(x + 1, y);
+    if (y > 0) enqueue(x, y - 1);
+    if (y + 1 < height) enqueue(x, y + 1);
+  }
+  return { width, height, rgba: out };
+}
+
+function loadPersonaPortrait(persona) {
+  const candidates = [
+    path.join(ROOT, 'assets', `${persona}-sticker.png`),
+    path.join(ROOT, 'assets', `${persona}.png`),
+  ];
+  for (const filePath of candidates) {
+    if (!fs.existsSync(filePath)) continue;
+    const decoded = decodePng(fs.readFileSync(filePath));
+    const hasTransparentCorners =
+      decoded.rgba[3] === 0 && decoded.rgba[(decoded.width - 1) * 4 + 3] === 0;
+    const cutout = hasTransparentCorners ? decoded : knockOutUniformCornerBg(decoded);
+    return cropOpaqueBbox(cutout);
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -928,7 +1170,7 @@ function renderHeroPng(scheme) {
   return surf;
 }
 
-function renderBadgePng(persona, scheme) {
+function renderBadgePng(persona, scheme, portrait = null) {
   const width = 912;
   const height = 56;
   const pal = PALETTES[persona][scheme];
@@ -937,24 +1179,37 @@ function renderBadgePng(persona, scheme) {
   // Outer pill container
   surf.fillRoundedRect(0, 0, width, height, 12, pal.badgeBg, 1, pal.border, 2);
   // Left brand compartment
-  surf.fillRoundedRect(2, 2, 258, height - 4, 10, pal.badgeLeftBg, 1);
+  surf.fillRoundedRect(2, 2, 266, height - 4, 10, pal.badgeLeftBg, 1);
 
-  // Mini Delta + Polaris mark inside left segment
-  const delta = buildDeltaGeometry(30, 29, 40);
-  surf.fillPolygonsEvenOdd([delta.outer, delta.inner], pal.badgeLeftInk, 1, 3);
-  surf.fillPolygonsEvenOdd([buildPolarisPolygon(49, 17, 16)], pal.secondary, 1, 3);
+  if (portrait) {
+    // Composite refreshed persona portrait (die-cut bust) inside left brand compartment
+    const targetH = 48;
+    const targetW = Math.max(1, Math.round((portrait.width / portrait.height) * targetH));
+    const scaled = resizeRgba(portrait.rgba, portrait.width, portrait.height, targetW, targetH);
+    const px = 12 + Math.round((38 - targetW) / 2);
+    const py = Math.round((height - targetH) / 2);
+    surf.blitRgba(scaled, targetW, targetH, px, py);
+    // Crisp accent verification dot at portrait shoulder
+    surf.fillCircle(px + targetW - 2, 43, 5.5, pal.badgeLeftBg, 1);
+    surf.fillCircle(px + targetW - 2, 43, 4.0, pal.secondary, 1);
+  } else {
+    // Fallback mini Delta + Polaris mark inside left segment
+    const delta = buildDeltaGeometry(30, 29, 40);
+    surf.fillPolygonsEvenOdd([delta.outer, delta.inner], pal.badgeLeftInk, 1, 3);
+    surf.fillPolygonsEvenOdd([buildPolarisPolygon(49, 17, 16)], pal.secondary, 1, 3);
+  }
 
   const leftText = persona === 'dana' ? 'MEASUREUP · DANA' : 'MEASUREUP · DAVE';
   const leftScale = 1.8;
   const leftW = surf.measureText(leftText, leftScale, 1.0);
-  const leftX = 64 + Math.max(2, (186 - leftW) / 2);
+  const leftX = 62 + Math.max(2, (198 - leftW) / 2);
   surf.drawText(leftText, leftX, 22, leftScale, pal.badgeLeftInk, 1, 1.0);
 
   // Right 3-Gate specification text (generous padding before right status dot)
   const rightText = 'INSTRUMENTED-CLEAN · STATISTICALLY-HONEST · MARGIN-POSITIVE';
   const rightScale = 1.55;
   const rw = surf.measureText(rightText, rightScale, 0.95);
-  const rightAreaStart = 272;
+  const rightAreaStart = 278;
   const rightAreaWidth = width - rightAreaStart - 36;
   const rx = rightAreaStart + Math.max(4, (rightAreaWidth - rw) / 2);
   surf.drawText(rightText, rx, 23, rightScale, pal.ink, 0.95, 0.95);
@@ -965,7 +1220,7 @@ function renderBadgePng(persona, scheme) {
   return surf;
 }
 
-function renderSealPng(persona, scheme) {
+function renderSealPng(persona, scheme, portrait = null) {
   const size = 512;
   const pal = PALETTES[persona][scheme];
   const surf = new Surface(size, size);
@@ -978,21 +1233,41 @@ function renderSealPng(persona, scheme) {
   surf.strokeCircle(cx, cy, 218, 3, pal.secondary, 0.9, true);
   surf.strokeCircle(cx, cy, 198, 2, pal.border, 0.85);
 
-  // Subtle top & bottom banner pills
-  surf.fillRoundedRect(108, 66, 296, 38, 19, pal.primary, 1);
+  // Subtle top banner pill
+  surf.fillRoundedRect(108, 60, 296, 38, 19, pal.primary, 1);
   const topTxt = persona === 'dana' ? 'MEASUREUP · DANA' : 'MEASUREUP · DAVE';
-  surf.drawText(topTxt, cx - surf.measureText(topTxt, 2.4, 1.15) / 2, 77, 2.4, scheme === 'dark' ? pal.bg0 : '#FFFFFF', 1, 1.15);
+  surf.drawText(topTxt, cx - surf.measureText(topTxt, 2.4, 1.15) / 2, 71, 2.4, scheme === 'dark' ? pal.bg0 : '#FFFFFF', 1, 1.15);
 
-  // Central alter-ego Delta + Caliper / SRM Bar + Polaris star
-  drawPersonaMotif(surf, persona, scheme, cx, cy + 4, 246);
+  if (portrait) {
+    const pCy = 250;
+    const discR = 138;
+    // Soft analytical aura + tinted portrait disc so white die-cut portrait pops in both themes
+    surf.fillRadialGlow(cx, pCy, 175, pal.starGlow, scheme === 'dark' ? 0.30 : 0.15);
+    surf.fillCircle(cx, pCy, discR, scheme === 'dark' ? pal.card : pal.accentSoft, scheme === 'dark' ? 0.95 : 0.65);
+
+    // Composite refreshed Dec 7 persona portrait cleanly inside the medallion disc
+    const targetH = 232;
+    const targetW = Math.max(1, Math.round((portrait.width / portrait.height) * targetH));
+    const scaled = resizeRgba(portrait.rgba, portrait.width, portrait.height, targetW, targetH);
+    const px = Math.round(cx - targetW / 2);
+    const py = Math.round(pCy - targetH / 2);
+    surf.blitRgba(scaled, targetW, targetH, px, py, { cx, cy: pCy, r: discR - 3 });
+
+    // Crisp portrait frame ring + upper-right Polaris star accent
+    surf.strokeCircle(cx, pCy, discR, 3.5, pal.primary, 0.9);
+    surf.fillPolygonsEvenOdd([buildPolarisPolygon(cx + 102, pCy - 98, 36)], pal.star, 1, 3);
+  } else {
+    // Fallback geometric alter-ego Delta + Caliper / SRM Bar + Polaris star
+    drawPersonaMotif(surf, persona, scheme, cx, cy + 4, 246);
+  }
 
   // Bottom verification stamp pill with vector Polaris star
-  surf.fillRoundedRect(96, 396, 320, 40, 20, pal.card, 1, pal.secondary, 3);
+  surf.fillRoundedRect(96, 398, 320, 40, 20, pal.card, 1, pal.secondary, 3);
   const botTxt = '3-GATE VERIFIED';
   const botW = surf.measureText(botTxt, 2.35, 1.15);
   const botX = cx - (botW + 24) / 2;
-  surf.drawText(botTxt, botX, 408, 2.35, pal.ink, 1, 1.15);
-  surf.fillPolygonsEvenOdd([buildPolarisPolygon(botX + botW + 16, 416, 20)], pal.star, 1, 3);
+  surf.drawText(botTxt, botX, 410, 2.35, pal.ink, 1, 1.15);
+  surf.fillPolygonsEvenOdd([buildPolarisPolygon(botX + botW + 16, 418, 20)], pal.star, 1, 3);
 
   // Lateral Polaris ticks
   surf.fillPolygonsEvenOdd([buildPolarisPolygon(58, cy, 26)], pal.star, 1, 3);
@@ -1472,7 +1747,43 @@ function buildSvgAssets() {
   return outputs;
 }
 
+function buildBadgeAndSealPngs() {
+  const outputs = [];
+  const portraits = {
+    dana: loadPersonaPortrait('dana'),
+    dave: loadPersonaPortrait('dave'),
+  };
+
+  // Badges (912x56 Light + Dark × Dana + Dave PNG)
+  const badgePairs = [
+    ['assets/badge', 'dana', 'light'],
+    ['assets/badge-dark', 'dana', 'dark'],
+    ['assets/badge-dave', 'dave', 'light'],
+    ['assets/badge-dave-dark', 'dave', 'dark'],
+  ];
+  for (const [base, persona, scheme] of badgePairs) {
+    const surf = renderBadgePng(persona, scheme, portraits[persona]);
+    outputs.push(writeAsset(`${base}.png`, encodePng(912, 56, surf.rgba)));
+  }
+
+  // Verification Seals (512x512 Light + Dark × Dana + Dave PNG)
+  const sealPairs = [
+    ['assets/seal', 'dana', 'light'],
+    ['assets/seal-dark', 'dana', 'dark'],
+    ['assets/seal-dave', 'dave', 'light'],
+    ['assets/seal-dave-dark', 'dave', 'dark'],
+  ];
+  for (const [base, persona, scheme] of sealPairs) {
+    const surf = renderSealPng(persona, scheme, portraits[persona]);
+    outputs.push(writeAsset(`${base}.png`, encodePng(512, 512, surf.rgba)));
+  }
+
+  return outputs;
+}
+
 function buildAllAssets() {
+  // Capture bespoke portraits before regenerating emblems so derived badges & seals keep portraits
+  const badgeAndSealOutputs = buildBadgeAndSealPngs();
   const outputs = [...buildSvgAssets()];
 
   // 1. Logos & Alter-Ego Emblems (512x512 PNG)
@@ -1499,29 +1810,8 @@ function buildAllAssets() {
   outputs.push(writeAsset('assets/hero.png', encodePng(1200, 420, heroLightSurf.rgba)));
   outputs.push(writeAsset('assets/hero-dark.png', encodePng(1200, 420, heroDarkSurf.rgba)));
 
-  // 3. Badges (912x56 Light + Dark × Dana + Dave PNG)
-  const badgePairs = [
-    ['assets/badge', 'dana', 'light'],
-    ['assets/badge-dark', 'dana', 'dark'],
-    ['assets/badge-dave', 'dave', 'light'],
-    ['assets/badge-dave-dark', 'dave', 'dark'],
-  ];
-  for (const [base, persona, scheme] of badgePairs) {
-    const surf = renderBadgePng(persona, scheme);
-    outputs.push(writeAsset(`${base}.png`, encodePng(912, 56, surf.rgba)));
-  }
-
-  // 4. Verification Seals (512x512 Light + Dark × Dana + Dave PNG)
-  const sealPairs = [
-    ['assets/seal', 'dana', 'light'],
-    ['assets/seal-dark', 'dana', 'dark'],
-    ['assets/seal-dave', 'dave', 'light'],
-    ['assets/seal-dave-dark', 'dave', 'dark'],
-  ];
-  for (const [base, persona, scheme] of sealPairs) {
-    const surf = renderSealPng(persona, scheme);
-    outputs.push(writeAsset(`${base}.png`, encodePng(512, 512, surf.rgba)));
-  }
+  // 3 & 4. Badges (912x56) and Verification Seals (512x512)
+  outputs.push(...badgeAndSealOutputs);
 
   // 5. High-Resolution OS Icons, Multi-Res ICOs & macOS ICNS (Dana default + Dave companion)
   const danaMaster1024 = renderEmblemPng(1024, 'dana', 'light', true).rgba;
@@ -1568,9 +1858,18 @@ function buildAllAssets() {
 if (require.main === module) {
   const args = new Set(process.argv.slice(2));
   const svgOnly = args.has('--svg-only');
-  const written = svgOnly ? buildSvgAssets() : buildAllAssets();
+  const badgesSealsOnly = args.has('--badges-seals-only');
+  const written = svgOnly
+    ? buildSvgAssets()
+    : badgesSealsOnly
+      ? buildBadgeAndSealPngs()
+      : buildAllAssets();
   const totalBytes = written.reduce((sum, item) => sum + item.bytes, 0);
-  const scope = svgOnly ? 'SVG assets' : 'brand kit';
+  const scope = svgOnly
+    ? 'SVG assets'
+    : badgesSealsOnly
+      ? 'portrait badge & seal PNGs'
+      : 'brand kit';
   console.log(`MeasureUp ${scope} generated: ${written.length} files (${totalBytes} bytes total)`);
 }
 
@@ -1579,13 +1878,16 @@ module.exports = {
   FONT_FAMILIES,
   escapeXml,
   assertValidSvgXml,
+  decodePng,
   encodePng,
   encodeIco,
   encodeIcns,
+  loadPersonaPortrait,
   buildEmblemSvg,
   buildHeroSvg,
   buildBadgeSvg,
   buildSealSvg,
   buildSvgAssets,
+  buildBadgeAndSealPngs,
   buildAllAssets,
 };

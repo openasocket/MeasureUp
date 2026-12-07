@@ -321,3 +321,31 @@ test('SVG generator parity: build*Svg() outputs match all 16 committed assets/*.
     assert.equal(occurrences.length, 1, `${rel}: <title> must not duplicate MeasureUp: "${titleMatch[1]}"`);
   }
 });
+
+test('decodePng & portrait badges/seals: round-trip PNG codec and verify expected dimensions', () => {
+  const sampleRgba = new Uint8Array([
+    15, 118, 110, 255, 2, 132, 199, 128,
+    55, 48, 163, 255, 0, 0, 0, 0,
+  ]);
+  const encoded = assetsBuilder.encodePng(2, 2, sampleRgba);
+  const decoded = assetsBuilder.decodePng(encoded);
+  assert.equal(decoded.width, 2);
+  assert.equal(decoded.height, 2);
+  assert.deepEqual(Array.from(decoded.rgba), Array.from(sampleRgba));
+
+  for (const persona of ['dana', 'dave']) {
+    const portrait = assetsBuilder.loadPersonaPortrait(persona);
+    assert.ok(portrait && portrait.width > 100 && portrait.height > 100, `missing decoded portrait for ${persona}`);
+  }
+
+  for (const rel of ['assets/badge.png', 'assets/badge-dark.png', 'assets/badge-dave.png', 'assets/badge-dave-dark.png']) {
+    const img = assetsBuilder.decodePng(fs.readFileSync(path.join(ROOT, rel)));
+    assert.equal(img.width, 912, `${rel} width must be 912`);
+    assert.equal(img.height, 56, `${rel} height must be 56`);
+  }
+  for (const rel of ['assets/seal.png', 'assets/seal-dark.png', 'assets/seal-dave.png', 'assets/seal-dave-dark.png']) {
+    const img = assetsBuilder.decodePng(fs.readFileSync(path.join(ROOT, rel)));
+    assert.equal(img.width, 512, `${rel} width must be 512`);
+    assert.equal(img.height, 512, `${rel} height must be 512`);
+  }
+});

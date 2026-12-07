@@ -276,6 +276,7 @@ MeasureUp pairs **Ledger Light** *(default editorial analytics paper)* with **Te
 
 **Rebuilding brand assets:**
 - `node scripts/build-assets.js --svg-only` regenerates all **16 committed SVGs** verbatim without overwriting the bespoke `1024×1024` / `1600×760` PNGs.
+- `node scripts/build-assets.js --badges-seals-only` rebuilds all **8 portrait-composited `badge*.png` (`912×56`) and `seal*.png` (`512×512`)** from the committed `dana*.png` / `dave*.png` portraits without overwriting the bespoke portraits, heroes, or SVGs.
 - `npm run assets` (`node scripts/build-assets.js`) regenerates the procedural **44-file** raster + SVG kit (rendering procedural emblems at `512×512` and heroes at `1200×420`).
 
 ---
