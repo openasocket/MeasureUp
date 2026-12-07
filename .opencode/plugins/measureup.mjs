@@ -24,6 +24,7 @@ const {
   selectMemoriesForTurn,
   DEFAULT_INJECTION_TOKEN_BUDGET,
 } = require('../../hooks/memory.js');
+const { readRegularFileBounded } = require('../../lib/fs-safe.js');
 
 let sessionLevel = defaultLevel();
 
@@ -75,7 +76,7 @@ export function loadBundledSkills() {
       .map((ent) => {
         const skillPath = path.join(rootSkillsDir, ent.name, 'SKILL.md');
         if (!fs.existsSync(skillPath)) return null;
-        const raw = fs.readFileSync(skillPath, 'utf8');
+        const raw = readRegularFileBounded(skillPath, 256 * 1024, `skill ${ent.name}`, rootSkillsDir);
         return {
           id: ent.name,
           name: ent.name,

@@ -16,6 +16,7 @@ const _act = require('./activation');
 
 const fs = require('fs');
 const path = require('path');
+const { readRegularFileBounded } = require('../lib/fs-safe');
 const {
   readInput,
   readLevel,
@@ -120,23 +121,80 @@ const UNSAFE_CODE = [
 ];
 
 const UNSAFE_SHELL = [
-  [
-    'piping a download straight into a shell',
-    /\b(?:curl|wget)\b[^|;&\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/,
-  ],
-  [
-    'TLS verification turned off',
-    /\bcurl\b[^\n;&|]*\s(?:-k|--insecure)\b|NODE_TLS_REJECT_UNAUTHORIZED=0|GIT_SSL_NO_VERIFY=(?:1|true)|\bgit\s+config\b[^\n]*http\.sslVerify\s+false/,
-  ],
-  [
-    'world-writable permissions',
-    /\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx|o\+w)\b/,
-  ],
-  [
-    'skipping git hooks',
-    /\bgit\s+(?:commit|push)\b[^\n;&|]*\s--no-verify\b/,
-  ],
+  ['piping a download straight into a shell', null],
+  ['TLS verification turned off', null],
+  ['world-writable permissions', /\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx|o\+w)\b/],
+  ['skipping git hooks', null],
 ];
+
+// O(N) clause-by-clause unsafe shell scanner (avoids polynomial backtracking across repeated keywords/delimiters).
+function findUnsafeShell(text) {
+  const raw = String(text || '');
+  if (!raw) return null;
+
+  // 1. Piping a download straight into a shell: split by [;&\n], then check adjacent pipe stages.
+  let offset = 0;
+  for (const chain of raw.split(/[;&\n]/)) {
+    if (chain.includes('|') && /\b(?:curl|wget)\b/.test(chain)) {
+      const stages = chain.split('|');
+      let stageOffset = offset;
+      for (let i = 0; i < stages.length - 1; i += 1) {
+        const dlMatch = /\b(?:curl|wget)\b/.exec(stages[i]);
+        if (dlMatch && /^\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/.test(stages[i + 1])) {
+          return {
+            kind: 'piping a download straight into a shell',
+            line: lineOf(raw, stageOffset + dlMatch.index),
+          };
+        }
+        stageOffset += stages[i].length + 1;
+      }
+    }
+    offset += chain.length + 1;
+  }
+
+  // 2. TLS verification turned off (direct env vars, curl -k/--insecure, git config http.sslVerify false).
+  const envTls = /NODE_TLS_REJECT_UNAUTHORIZED=0|GIT_SSL_NO_VERIFY=(?:1|true)/.exec(raw);
+  if (envTls) {
+    return { kind: 'TLS verification turned off', line: lineOf(raw, envTls.index) };
+  }
+  offset = 0;
+  for (const clause of raw.split(/[\n;&|]/)) {
+    const curlMatch = /\bcurl\b/.exec(clause);
+    if (curlMatch) {
+      const afterCurl = clause.slice(curlMatch.index + curlMatch[0].length);
+      if (/\s(?:-k|--insecure)\b/.test(afterCurl)) {
+        return { kind: 'TLS verification turned off', line: lineOf(raw, offset + curlMatch.index) };
+      }
+    }
+    offset += clause.length + 1;
+  }
+  offset = 0;
+  for (const line of raw.split('\n')) {
+    const gitCfg = /\bgit\s+config\b/.exec(line);
+    if (gitCfg && /http\.sslVerify\s+false/.test(line.slice(gitCfg.index + gitCfg[0].length))) {
+      return { kind: 'TLS verification turned off', line: lineOf(raw, offset + gitCfg.index) };
+    }
+    offset += line.length + 1;
+  }
+
+  // 3. World-writable permissions.
+  const chmodMatch = /\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx|o\+w)\b/.exec(raw);
+  if (chmodMatch) {
+    return { kind: 'world-writable permissions', line: lineOf(raw, chmodMatch.index) };
+  }
+
+  // 4. Skipping git hooks (--no-verify).
+  offset = 0;
+  for (const clause of raw.split(/[\n;&|]/)) {
+    const gitMatch = /\bgit\s+(?:commit|push)\b/.exec(clause);
+    if (gitMatch && /\s--no-verify\b/.test(clause.slice(gitMatch.index + gitMatch[0].length))) {
+      return { kind: 'skipping git hooks', line: lineOf(raw, offset + gitMatch.index) };
+    }
+    offset += clause.length + 1;
+  }
+
+  return null;
+}
 
 // Dynamically resolves every OTHER registered persona's storeFile from $CREW_CONFIG_DIR/registry/personas/*.json
 // merged with the built-in 13-persona fallback map (excluding MeasureUp's own .measureup.json).
@@ -150,7 +208,14 @@ const CREW_CONTROL_FILE = '.crew.json';
 const YAML_UNTRUSTED_TIER_RE = /^\s*trustTier\s*:\s*['"]?untrusted['"]?\s*$/im;
 
 function lineOf(text, index) {
-  return text.slice(0, index).split('\n').length;
+  let line = 1;
+  const limit = Math.min(index, text.length);
+  let pos = text.indexOf('\n');
+  while (pos !== -1 && pos < limit) {
+    line += 1;
+    pos = text.indexOf('\n', pos + 1);
+  }
+  return line;
 }
 
 function extractApplyPatchTargets(patchText) {
@@ -186,8 +251,18 @@ function extractFilePaths(tool, input) {
   return single ? [single] : [];
 }
 
+function stripTrailingChars(str, charSet) {
+  const s = String(str || '');
+  let end = s.length;
+  while (end > 0 && charSet.includes(s[end - 1])) end -= 1;
+  return s.slice(0, end);
+}
+
 function normalizeSegment(seg) {
-  return String(seg || '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase();
+  const s = String(seg || '');
+  const colonIdx = s.indexOf(':');
+  const base = colonIdx >= 0 ? s.slice(0, colonIdx) : s;
+  return stripTrailingChars(base, '. ').toLowerCase();
 }
 
 function normalizePosix(p, cwdPosix = '') {
@@ -294,18 +369,114 @@ function tokenizeShell(segment) {
   return tokens;
 }
 
+// O(N) scanner for shell redirection operators (`>`, `>>`, `>|`, `<>`) and their target tokens.
+function extractShellRedirections(raw) {
+  const hits = [];
+  const len = raw.length;
+  let i = 0;
+  let line = 1;
+  while (i < len) {
+    const ch = raw[i];
+    if (ch === '\n') {
+      line += 1;
+      i += 1;
+      continue;
+    }
+    let opLen = 0;
+    if (ch === '>') {
+      if (i > 0 && raw[i - 1] === '<') {
+        i += 1;
+        continue;
+      }
+      if (raw[i + 1] === '>' || raw[i + 1] === '|') opLen = 2;
+      else opLen = 1;
+    } else if (ch === '<' && raw[i + 1] === '>' && (i === 0 || raw[i - 1] !== '<')) {
+      opLen = 2;
+    } else {
+      i += 1;
+      continue;
+    }
+
+    const opStart = i;
+    const opLine = line;
+    let j = i + opLen;
+    while (j < len && (raw[j] === ' ' || raw[j] === '\t')) j += 1;
+    if (j >= len) {
+      i = j;
+      continue;
+    }
+
+    let tok = '';
+    if (raw[j] === '"' || raw[j] === "'") {
+      const q = raw[j];
+      const closeIdx = raw.indexOf(q, j + 1);
+      if (closeIdx > j + 1) {
+        tok = raw.slice(j, closeIdx + 1);
+        for (let k = j; k <= closeIdx; k += 1) {
+          if (raw[k] === '\n') line += 1;
+        }
+        i = closeIdx + 1;
+      } else {
+        i = j + 1;
+        continue;
+      }
+    } else {
+      const start = j;
+      while (j < len && !/[\s;&|]/.test(raw[j])) j += 1;
+      tok = raw.slice(start, j);
+      i = j;
+    }
+
+    if (tok && !tok.startsWith('&')) {
+      hits.push({ opStart, tokEnd: i, tok, line: opLine });
+    }
+  }
+  return hits;
+}
+
+// O(N) detector for inline node/python/ruby filesystem write calls without nested [^)]* backtracking.
+function hasScriptFsWriteCall(seg) {
+  if (
+    /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|copyFileSync|symlinkSync|symlink|createWriteStream|os\.remove|os\.unlink|os\.symlink|shutil\.rmtree)\b/i.test(
+      seg
+    )
+  ) {
+    return true;
+  }
+  const lower = seg.toLowerCase();
+  let idx = lower.indexOf('path(');
+  while (idx !== -1) {
+    const close = lower.indexOf(')', idx + 5);
+    if (close === -1) break;
+    if (close > idx + 5 && lower.startsWith('.write_', close + 1)) return true;
+    idx = lower.indexOf('path(', close + 1);
+  }
+  idx = lower.indexOf('open(');
+  while (idx !== -1) {
+    const close = lower.indexOf(')', idx + 5);
+    const slice = close === -1 ? lower.slice(idx + 5) : lower.slice(idx + 5, close);
+    if (/['"][wax+]/.test(slice)) return true;
+    if (close === -1) break;
+    idx = lower.indexOf('open(', close + 1);
+  }
+  return false;
+}
+
 function extractShellMutatedPaths(command) {
   const targets = [];
+  const seenTargets = new Set();
   const raw = String(command || '');
   if (!raw.trim()) return targets;
 
-  const redirRe = /(?:^|[^<])(?:\d+|&)?(?:>>?|>\||<>)\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g;
-  let m;
-  while ((m = redirRe.exec(raw)) !== null) {
-    const t = m[1];
-    if (t && !t.startsWith('&')) {
-      targets.push({ op: 'redirect', raw: t, norm: normalizePosix(t), line: lineOf(raw, m.index) });
-    }
+  const addTarget = (op, rawTok, normTok, line) => {
+    const key = `${rawTok}\0${normTok}`;
+    if (seenTargets.has(key)) return;
+    seenTargets.add(key);
+    targets.push({ op, raw: rawTok, norm: normTok, line });
+  };
+
+  for (const hit of extractShellRedirections(raw)) {
+    addTarget('redirect', hit.tok, normalizePosix(hit.tok), hit.line || 1);
   }
 
   let simCwd = '';
@@ -333,7 +504,7 @@ function extractShellMutatedPaths(command) {
     }
     const pushTarget = (op, p) => {
       if (!p || p === '-' || p === '--') return;
-      targets.push({ op, raw: p, norm: normalizePosix(p, simCwd), line: 1 });
+      addTarget(op, p, normalizePosix(p, simCwd), 1);
     };
 
     if (['rm', 'unlink', 'shred', 'rmdir', 'touch', 'chmod', 'chown', 'chattr', 'sponge', 'tee'].includes(cmd)) {
@@ -392,7 +563,7 @@ function extractShellMutatedPaths(command) {
         for (const a of args.slice(1)) if (!a.startsWith('-')) pushTarget(`git ${sub}`, a);
       }
     } else if (['node', 'python', 'python3', 'ruby'].includes(cmd)) {
-      if (/\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|copyFileSync|symlinkSync|symlink|createWriteStream|os\.remove|os\.unlink|os\.symlink|shutil\.rmtree|Path\([^)]+\)\.write_|open\([^)]*['"][wax+])/i.test(seg)) {
+      if (hasScriptFsWriteCall(seg)) {
         const quoted = seg.match(/["']([^"'\n]+)["']/g) || [];
         for (const q of quoted) {
           const inner = q.slice(1, -1);
@@ -425,29 +596,80 @@ function escapeRegExp(str) {
 
 const NON_DELIM = '[^\\s;&|"\'`]';
 
-// Detects mutating/destructive shell invocations targeting a given normalized path regex pattern.
+// Detects mutating/destructive shell invocations targeting a given normalized path regex pattern in O(N) time.
 function findShellMutationMatch(normCmd, targetPatternSrc) {
-  const boundaryEnd = '(?=$|[\\s;&|"\'`])';
-  const mutatingCmd = new RegExp(
-    `\\b(?:rm|rmdir|unlink|mv|cp|ln|truncate|dd|shred|tee|chmod|chown|touch|install)\\b[^\\n;&|]*(?:^|[\\s"'=/:])${targetPatternSrc}${boundaryEnd}`,
-    'm'
-  );
-  const m1 = mutatingCmd.exec(normCmd);
-  if (m1) return m1;
+  const raw = String(normCmd || '');
+  if (!raw) return null;
 
-  const redirect = new RegExp(
-    `(?:^|[\\s0-9&])>>?\\s*['"]?[^\\s;&|'"]*${targetPatternSrc}${boundaryEnd}`,
-    'm'
-  );
-  const m2 = redirect.exec(normCmd);
-  if (m2) return m2;
+  const anchoredTarget = new RegExp(`^(?:${targetPatternSrc})$`);
+  const tokenRe = /[^\s;&|"'`]+/g;
 
-  const inPlaceEdit = new RegExp(
-    `\\b(?:sed|perl|ruby)\\b[^\\n;&|]*\\s-[^\\s]*i[^\\n;&|]*${targetPatternSrc}${boundaryEnd}`,
-    'm'
-  );
-  const m3 = inPlaceEdit.exec(normCmd);
-  if (m3) return m3;
+  const tokenMatchesTarget = (tok) => {
+    if (anchoredTarget.test(tok)) return true;
+    const eqIdx = tok.indexOf('=');
+    if (eqIdx > 0 && anchoredTarget.test(tok.slice(eqIdx + 1))) return true;
+    const colonIdx = tok.indexOf(':');
+    if (colonIdx > 0 && anchoredTarget.test(tok.slice(colonIdx + 1))) return true;
+    return false;
+  };
+
+  const findTokenHit = (slice) => {
+    tokenRe.lastIndex = 0;
+    let tm;
+    while ((tm = tokenRe.exec(slice)) !== null) {
+      if (tokenMatchesTarget(tm[0])) {
+        return { match: tm[0], index: tm.index, end: tm.index + tm[0].length };
+      }
+    }
+    return null;
+  };
+
+  let offset = 0;
+  for (const clause of raw.split(/[\n;&|]/)) {
+    if (clause) {
+      // 1. Mutating command followed by target token in the same shell clause.
+      const cmdMatch = /\b(?:rm|rmdir|unlink|mv|cp|ln|truncate|dd|shred|tee|chmod|chown|touch|install)\b/.exec(clause);
+      if (cmdMatch) {
+        const afterStart = cmdMatch.index + cmdMatch[0].length;
+        const hit = findTokenHit(clause.slice(afterStart));
+        if (hit) {
+          return {
+            0: clause.slice(cmdMatch.index, afterStart + hit.end),
+            index: offset + cmdMatch.index,
+          };
+        }
+      }
+
+      // 2. Shell redirection (`>` or `>>`) into target token.
+      for (const redir of extractShellRedirections(clause)) {
+        const cleanedTok = redir.tok.replace(/^['"]|['"]$/g, '');
+        if (tokenMatchesTarget(cleanedTok)) {
+          return {
+            0: clause.slice(redir.opStart, redir.tokEnd),
+            index: offset + redir.opStart,
+          };
+        }
+      }
+
+      // 3. In-place edit (`sed`/`perl`/`ruby` with `-...i` flag) followed by target token.
+      const editMatch = /\b(?:sed|perl|ruby)\b/.exec(clause);
+      if (editMatch) {
+        const afterEdit = clause.slice(editMatch.index + editMatch[0].length);
+        const flagMatch = /\s-[^\s]*i/.exec(afterEdit);
+        if (flagMatch) {
+          const afterFlagStart = editMatch.index + editMatch[0].length + flagMatch.index + flagMatch[0].length;
+          const hit = findTokenHit(clause.slice(afterFlagStart));
+          if (hit) {
+            return {
+              0: clause.slice(editMatch.index, afterFlagStart + hit.end),
+              index: offset + editMatch.index,
+            };
+          }
+        }
+      }
+    }
+    offset += clause.length + 1;
+  }
 
   return null;
 }
@@ -533,7 +755,7 @@ function findRegulatedMarker(text) {
 function classifyMemoryTarget(rawPath, env = process.env) {
   const norm = normalizePosix(rawPath);
   if (!norm) return null;
-  const crewDir = normalizePosix(resolveCrewConfigDir(env)).replace(/\/+$/, '');
+  const crewDir = stripTrailingChars(normalizePosix(resolveCrewConfigDir(env)), '/');
   const inCrewMemory =
     norm === `${crewDir}/memory` ||
     norm.startsWith(`${crewDir}/memory/`) ||
@@ -653,7 +875,7 @@ function findCompartmentBreach(tool, input, env = process.env, cwd = process.cwd
 
   if (isShellTool(tool)) {
     const normCmd = normalizeShellCommandPaths(text);
-    const crewDir = normalizePosix(resolveCrewConfigDir(env)).replace(/\/+$/, '');
+    const crewDir = stripTrailingChars(normalizePosix(resolveCrewConfigDir(env)), '/');
     const commercialMemTarget = findShellMutationMatch(
       normCmd,
       `(?:${escapeRegExp(crewDir)}\\/memory(?:\\/${NON_DELIM}*)?|(?:${NON_DELIM}*\\/)?\\.config\\/crew\\/memory(?:\\/${NON_DELIM}*)?|(?:${NON_DELIM}*\\/)?\\.measureup\\.json)`
@@ -767,7 +989,7 @@ function checkMeasureupEditFragment(tool, input, text, enforceStrictGates) {
   const filePath = extractFilePath(input);
   if (filePath && fs.existsSync(filePath)) {
     try {
-      let simulated = fs.readFileSync(filePath, 'utf8');
+      let simulated = readRegularFileBounded(filePath, 1024 * 1024, '.measureup.json');
       let applied = false;
       if (isEditLikeTool(tool) && typeof input.old_string === 'string' && simulated.includes(input.old_string)) {
         simulated = simulated.replace(input.old_string, String(input.new_string ?? input.newString ?? input.replacement ?? input.new_str ?? ''));
@@ -788,7 +1010,10 @@ function checkMeasureupEditFragment(tool, input, text, enforceStrictGates) {
         const simErr = checkMeasureupJson(simulated, { enforceStrictGates });
         if (simErr) return simErr;
       }
-    } catch {
+    } catch (err) {
+      if (err && /symlink/i.test(String(err.message || ''))) {
+        return `refused symlink target for .measureup.json edit (${err.message})`;
+      }
       // Fall through to deterministic fragment inspection
     }
   }
@@ -1042,7 +1267,7 @@ function check(tool, input, level, env = process.env, options = {}) {
 
   // 7. UNSAFE_SHELL active at default `full` level (EL-04); UNSAFE_CODE in paranoid / gatekeeper mode.
   if (isShellTool(tool)) {
-    const unsafeShell = findUnsafe(text, UNSAFE_SHELL);
+    const unsafeShell = findUnsafeShell(text);
     if (unsafeShell) {
       return `measureup blocked this ${tool}: ${unsafeShell.kind} (${where}, line ${unsafeShell.line}).`;
     }

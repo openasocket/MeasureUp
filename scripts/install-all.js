@@ -175,7 +175,7 @@ function assertSafePluginId(value, context = 'pluginId') {
   return value;
 }
 
-function assertSafeVersion(value, fallback = '0.2.0') {
+function assertSafeVersion(value, fallback = '0.2.1') {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw || !SAFE_VERSION_RE.test(raw) || raw.includes('..') || raw.includes('/') || raw.includes('\\')) {
     return fallback;
@@ -190,9 +190,9 @@ function readCurrentVersion(rootDir = ROOT) {
       MAX_DESCRIPTOR_BYTES,
       'package.json'
     );
-    return assertSafeVersion(pkg.version, '0.2.0');
+    return assertSafeVersion(pkg.version, '0.2.1');
   } catch {
-    return '0.2.0';
+    return '0.2.1';
   }
 }
 
@@ -1660,7 +1660,7 @@ function mergeGrokEnabledPluginsToml(tomlContent, pluginId = PLUGIN_ID) {
   if (pluginsInsertPos !== -1) {
     const before = text.slice(0, pluginsInsertPos);
     const after = text.slice(pluginsInsertPos);
-    const trimmedBefore = before.replace(/\n+$/, '');
+    const trimmedBefore = before.replace(/(?<!\n)\n+$/, '');
     const trailingNewlines = before.slice(trimmedBefore.length) || '\n';
     return `${trimmedBefore}\n${formattedLine.trimEnd()}${trailingNewlines}${after}`.trimEnd() + '\n';
   }
@@ -1761,7 +1761,7 @@ function mergeCodexConfigToml(tomlContent, pluginId = PLUGIN_ID, repoGitUrl = RE
       if (pluginSectionEnd !== -1) {
         const before = next.slice(0, pluginSectionEnd);
         const after = next.slice(pluginSectionEnd);
-        const trimmedBefore = before.replace(/\n+$/, '');
+        const trimmedBefore = before.replace(/(?<!\n)\n+$/, '');
         const trailingNewlines = before.slice(trimmedBefore.length) || '\n';
         next = `${trimmedBefore}\nenabled = true${trailingNewlines}${after}`;
       } else {
@@ -1812,14 +1812,14 @@ function pruneSupersededCacheVersions(homeOrOptions, versionArg, extraOpts = {})
   if (homeOrOptions && typeof homeOrOptions === 'object') {
     env = homeOrOptions.env || process.env;
     home = homeOrOptions.home || getHomeDir(env);
-    version = assertSafeVersion(homeOrOptions.version || readCurrentVersion(), '0.2.0');
+    version = assertSafeVersion(homeOrOptions.version || readCurrentVersion(), '0.2.1');
     dryRun = Boolean(homeOrOptions.dryRun);
     pluginId = assertSafePluginId(homeOrOptions.pluginId || PLUGIN_ID, 'pluginId');
     rawHarnesses = homeOrOptions.harnesses ?? (homeOrOptions.harness ? [homeOrOptions.harness] : null);
   } else {
     env = (extraOpts && extraOpts.env) || process.env;
     home = homeOrOptions || getHomeDir(env);
-    version = assertSafeVersion(versionArg || readCurrentVersion(), '0.2.0');
+    version = assertSafeVersion(versionArg || readCurrentVersion(), '0.2.1');
     dryRun = Boolean(extraOpts && extraOpts.dryRun);
     pluginId = assertSafePluginId((extraOpts && extraOpts.pluginId) || PLUGIN_ID, 'pluginId');
     rawHarnesses =

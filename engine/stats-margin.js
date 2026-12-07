@@ -369,25 +369,49 @@ function scrubStringValue(val) {
   return s;
 }
 
-function scrubValue(val, depth = 0) {
-  if (depth > 12) return '[truncated]';
+const MAX_WALK_NODES = 100000;
+
+function scrubValue(val, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) {
+  if (depth > 12 || (state.nodes >= MAX_WALK_NODES && val !== null && typeof val === 'object')) {
+    return '[truncated]';
+  }
+  state.nodes += 1;
   if (val === null || val === undefined) return val;
   if (typeof val === 'number') {
     return Number.isFinite(val) ? val : null;
   }
   if (typeof val === 'boolean') return val;
   if (typeof val === 'string') return scrubStringValue(val);
-  if (Array.isArray(val)) {
-    return val.map((item) => scrubValue(item, depth + 1));
-  }
   if (typeof val === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (v === undefined) continue;
-      const cleanKey = findSensitiveViolation(k) ? sanitizeText(k, 64) : k;
-      out[cleanKey] = scrubValue(v, depth + 1);
+    if (seen.has(val)) return '[circular]';
+    seen.add(val);
+    try {
+      if (Array.isArray(val)) {
+        const out = [];
+        for (let i = 0; i < val.length; i += 1) {
+          if (state.nodes >= MAX_WALK_NODES) {
+            out.push('[truncated]');
+            break;
+          }
+          out.push(scrubValue(val[i], depth + 1, seen, state));
+        }
+        return out;
+      }
+      const out = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (v === undefined) continue;
+        if (state.nodes >= MAX_WALK_NODES && depth > 0) break;
+        const cleanKey = findSensitiveViolation(k) ? sanitizeText(k, 64) : k;
+        if (state.nodes >= MAX_WALK_NODES && v !== null && typeof v === 'object') {
+          out[cleanKey] = Array.isArray(v) ? [] : '[truncated]';
+          continue;
+        }
+        out[cleanKey] = scrubValue(v, depth + 1, seen, state);
+      }
+      return out;
+    } finally {
+      seen.delete(val);
     }
-    return out;
   }
   return sanitizeText(String(val), 160);
 }
@@ -398,23 +422,34 @@ function deepCloneJson(obj) {
 
 function findLargestTruncatableArray(obj, pathPrefix = []) {
   let best = null;
-  const walk = (node, currentPath) => {
-    if (Array.isArray(node)) {
-      if (node.length > 0) {
-        const serializedSize = Buffer.byteLength(JSON.stringify(node), 'utf8');
-        if (!best || serializedSize > best.bytes) {
-          best = { path: currentPath, ref: node, bytes: serializedSize };
+  const seen = new WeakSet();
+  let visitedNodes = 0;
+  const walk = (node, currentPath, depth) => {
+    if (depth > 12 || visitedNodes >= MAX_WALK_NODES) return;
+    if (!node || typeof node !== 'object') return;
+    if (seen.has(node)) return;
+    seen.add(node);
+    visitedNodes += 1;
+    try {
+      if (Array.isArray(node)) {
+        if (node.length > 0) {
+          const serializedSize = Buffer.byteLength(JSON.stringify(node), 'utf8');
+          if (!best || serializedSize > best.bytes) {
+            best = { path: currentPath, ref: node, bytes: serializedSize };
+          }
+        }
+        return;
+      }
+      if (isPlainObject(node)) {
+        for (const [k, v] of Object.entries(node)) {
+          walk(v, [...currentPath, k], depth + 1);
         }
       }
-      return;
-    }
-    if (isPlainObject(node)) {
-      for (const [k, v] of Object.entries(node)) {
-        walk(v, [...currentPath, k]);
-      }
+    } finally {
+      seen.delete(node);
     }
   };
-  walk(obj, pathPrefix);
+  walk(obj, pathPrefix, 0);
   return best;
 }
 
@@ -429,8 +464,8 @@ function setNestedField(root, pathParts, value) {
 
 /**
  * Scrub all string leaves via `hooks/ledger.js` and enforce hard `<= maxBytes` (8192B)
- * compact JSON stdout ceiling. Truncates large detail arrays cleanly while recording
- * `truncated: true`, `artifactPath`, and omitted counts.
+ * compact JSON stdout ceiling. Truncates large detail arrays via O(log N) binary search
+ * while recording `truncated: true`, `artifactPath`, and omitted counts.
  */
 function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
   const cap = Number.isInteger(maxBytes) && maxBytes >= 256 ? maxBytes : MAX_STDOUT_JSON_BYTES;
@@ -443,19 +478,31 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
 
   // Defense-in-depth whole-payload sensitive-token sweep.
   if (findSensitiveViolation(json)) {
-    const strictScrub = (node) => {
+    const strictSeen = new WeakSet();
+    let strictNodes = 0;
+    const strictScrub = (node, depth = 0) => {
+      if (depth > 12 || strictNodes >= MAX_WALK_NODES) return '[truncated]';
+      strictNodes += 1;
       if (typeof node === 'string') return sanitizeText(node, 200);
-      if (Array.isArray(node)) return node.map(strictScrub);
-      if (isPlainObject(node)) {
-        const out = {};
-        for (const [k, v] of Object.entries(node)) {
-          out[sanitizeText(k, 64) || k] = strictScrub(v);
+      if (node && typeof node === 'object') {
+        if (strictSeen.has(node)) return '[circular]';
+        strictSeen.add(node);
+        try {
+          if (Array.isArray(node)) return node.map((item) => strictScrub(item, depth + 1));
+          if (isPlainObject(node)) {
+            const out = {};
+            for (const [k, v] of Object.entries(node)) {
+              out[sanitizeText(k, 64) || k] = strictScrub(v, depth + 1);
+            }
+            return out;
+          }
+        } finally {
+          strictSeen.delete(node);
         }
-        return out;
       }
       return node;
     };
-    clean = strictScrub(clean);
+    clean = strictScrub(clean, 0);
     json = JSON.stringify(clean);
   }
 
@@ -469,8 +516,8 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     working.truncatedArrays = {};
   }
 
-  // Progressively trim the largest arrays until <= cap.
-  for (let iter = 0; iter < 64; iter += 1) {
+  // O(log N) binary-search prefix truncation of the largest arrays until <= cap.
+  for (let iter = 0; iter < 16; iter += 1) {
     json = JSON.stringify(working);
     if (Buffer.byteLength(json, 'utf8') <= cap) {
       return json;
@@ -480,11 +527,37 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
 
     const fieldKey = target.path.join('.');
     const prevOmitted = Number(working.truncatedArrays[fieldKey] || 0);
-    const curLen = target.ref.length;
-    const nextLen = curLen > 8 ? Math.floor(curLen / 2) : curLen > 1 ? Math.floor(curLen / 2) : 0;
-    const dropped = curLen - nextLen;
-    working.truncatedArrays[fieldKey] = prevOmitted + dropped;
-    setNestedField(working, target.path, target.ref.slice(0, nextLen));
+    const fullArr = target.ref;
+    const fullLen = fullArr.length;
+
+    working.truncatedArrays[fieldKey] = prevOmitted + fullLen;
+    setNestedField(working, target.path, []);
+    const emptyJson = JSON.stringify(working);
+    if (Buffer.byteLength(emptyJson, 'utf8') > cap) {
+      json = emptyJson;
+      continue;
+    }
+
+    let lo = 0;
+    let hi = fullLen - 1;
+    let bestLen = 0;
+    let bestJson = emptyJson;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      working.truncatedArrays[fieldKey] = prevOmitted + (fullLen - mid);
+      setNestedField(working, target.path, fullArr.slice(0, mid));
+      const candidateJson = JSON.stringify(working);
+      if (Buffer.byteLength(candidateJson, 'utf8') <= cap) {
+        bestLen = mid;
+        bestJson = candidateJson;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    working.truncatedArrays[fieldKey] = prevOmitted + (fullLen - bestLen);
+    setNestedField(working, target.path, fullArr.slice(0, bestLen));
+    return bestJson;
   }
 
   json = JSON.stringify(working);
@@ -551,10 +624,79 @@ function truncateUtf8(str, maxBytes) {
 // SQL Safety Guard (DuckDB Read-Only & Enclave Enforcement)
 // ---------------------------------------------------------------------------
 
+// O(N) SQL comment stripper (avoids polynomial regex backtracking on unclosed `/*`).
 function stripSqlComments(sql) {
-  return String(sql || '')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/--[^\r\n]*/g, ' ');
+  const s = String(sql || '');
+  const len = s.length;
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    if (s[i] === '/' && s[i + 1] === '*') {
+      const close = s.indexOf('*/', i + 2);
+      if (close === -1) {
+        // Unclosed block comment: keep verbatim without rescanning
+        out += s.slice(i);
+        break;
+      }
+      out += ' ';
+      i = close + 2;
+      continue;
+    }
+    if (s[i] === '-' && s[i + 1] === '-') {
+      out += ' ';
+      i += 2;
+      while (i < len && s[i] !== '\n' && s[i] !== '\r') i += 1;
+      continue;
+    }
+    out += s[i];
+    i += 1;
+  }
+  return out;
+}
+
+// O(N) detector for dynamic string expressions inside DuckDB external file readers.
+function hasDynamicEnclaveFileReader(stripped) {
+  const readerRe =
+    /\b(?:read_(?:csv|csv_auto|parquet|json|json_auto|ndjson|ndjson_auto|text|blob)|(?:csv|parquet|json)_scan|glob)\s*\(/gi;
+  let m;
+  while ((m = readerRe.exec(stripped)) !== null) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const start = i;
+    while (i < stripped.length && depth > 0) {
+      if (stripped[i] === '(') depth += 1;
+      else if (stripped[i] === ')') depth -= 1;
+      i += 1;
+    }
+    const inner = stripped.slice(start, depth === 0 ? i - 1 : i);
+    if (/(?:\|\||\b(?:concat|concat_ws|printf|format)\s*\()/i.test(inner)) {
+      return true;
+    }
+    readerRe.lastIndex = i;
+  }
+  return false;
+}
+
+// O(N) parser for `COPY ... TO 'literal' [(options)]` without polynomial backtracking.
+function extractCopyToLiteralTarget(clause) {
+  const toRe = /\bTO\b/gi;
+  let lastToEnd = -1;
+  let m;
+  while ((m = toRe.exec(clause)) !== null) {
+    lastToEnd = m.index + m[0].length;
+  }
+  if (lastToEnd < 0) return null;
+  const trimmed = clause.slice(lastToEnd).trim();
+  if (!trimmed || (trimmed[0] !== "'" && trimmed[0] !== '"')) return null;
+  const quote = trimmed[0];
+  const closeIdx = trimmed.indexOf(quote, 1);
+  if (closeIdx === -1) return null;
+  const literal = trimmed.slice(1, closeIdx);
+  const rest = trimmed.slice(closeIdx + 1).trim();
+  if (rest !== '' && !/^(?:WITH\s*)?\([^)]*\)$/i.test(rest)) {
+    return null;
+  }
+  return literal;
 }
 
 /**
@@ -617,11 +759,7 @@ function validateDuckDbSql(sql, opts = {}) {
       err.code = 'E_ENCLAVE_NETWORK';
       throw err;
     }
-    if (
-      /\b(?:read_(?:csv|csv_auto|parquet|json|json_auto|ndjson|ndjson_auto|text|blob)|(?:csv|parquet|json)_scan|glob)\s*\([^)]*(?:\|\||\b(?:concat|concat_ws|printf|format)\s*\()/i.test(
-        stripped
-      )
-    ) {
+    if (hasDynamicEnclaveFileReader(stripped)) {
       const err = new Error('Enclave SQL guard blocked dynamic expression in external file reader');
       err.code = 'E_ENCLAVE_NETWORK';
       throw err;
@@ -675,15 +813,13 @@ function validateDuckDbSql(sql, opts = {}) {
   while ((copyStmtMatch = copyStmtRe.exec(stripped)) !== null) {
     const clause = copyStmtMatch[1] || '';
     if (/\bTO\b/i.test(clause)) {
-      const toSplit = clause.match(/[\s\S]*\bTO\b([\s\S]*)$/i);
-      const afterTo = toSplit ? toSplit[1] : '';
-      const literalMatch = afterTo.match(/^\s*(?:'([^']*)'|"([^"]*)")\s*(?:(?:WITH\s*)?\([^)]*\))?\s*$/i);
-      if (!literalMatch) {
+      const literalVal = extractCopyToLiteralTarget(clause);
+      if (literalVal === null) {
         const err = new Error('SQL guard blocked COPY ... TO with non-literal or dynamic target');
         err.code = 'E_SQL_GUARD_COPY';
         throw err;
       }
-      const target = (literalMatch[1] ?? literalMatch[2] ?? '').trim();
+      const target = literalVal.trim();
       if (!target || REMOTE_URI_RE.test(target) || target.includes('://')) {
         const err = new Error('SQL guard blocked COPY ... TO remote or empty target');
         err.code = 'E_SQL_GUARD_COPY';

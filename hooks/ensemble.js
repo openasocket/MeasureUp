@@ -175,7 +175,7 @@ const FORBIDDEN_STORE_FILES = new Set(['.crew.json', '.ai-audit', '.rainmaker-in
 // Built dynamically so zero literal local-home path substrings exist in tracked source files.
 const LOCAL_POSIX_ROOTS = ['Users', 'home', 'private', 'var/folders', 'root', 'Volumes', 'etc', 'tmp'];
 const DESCRIPTOR_FORBIDDEN_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /-----BEGIN [A-Z0-9 ]{0,48}PRIVATE KEY-----/,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/,
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
@@ -186,9 +186,9 @@ const DESCRIPTOR_FORBIDDEN_PATTERNS = [
   /\bAIza[0-9A-Za-z_-]{35}\b/,
   /\bhttps?:\/\/[^\s"'<>]+/i,
   new RegExp(
-    `(?:^|[\\s"'(=:,\\[])\\/+(?:${LOCAL_POSIX_ROOTS.map((p) => p.replace('/', '\\/')).join('|')})\\/[^\\s"'<>),\\]]+` +
-      `|(?:^|[\\s"'(=:,\\[])~(?:[A-Za-z0-9._-]+)?\\/[^\\s"'<>),\\]]+` +
-      `|(?:\\\\\\\\\\?\\\\|//\\?/)?\\b[A-Za-z]:(?:\\\\+|/)[^\\s"'<>),\\]]+`,
+    `(?:^|[\\s"'(=:,\\[])\\/{1,3}(?:${LOCAL_POSIX_ROOTS.map((p) => p.replace('/', '\\/')).join('|')})\\/[^\\s"'<>),\\]]+` +
+      `|(?:^|[\\s"'(=:,\\[])~(?:[A-Za-z0-9._-]{1,64})?\\/[^\\s"'<>),\\]]+` +
+      `|(?:\\\\\\\\\\?\\\\|//\\?/)?(?<![A-Za-z0-9_])[A-Za-z]:(?:\\\\{1,3}|/)[^\\s"'<>),\\]]+`,
     'i'
   ),
 ];

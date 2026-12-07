@@ -1370,7 +1370,7 @@ function assertValidSvgXml(svg, label = 'svg') {
         if (closeEnd === -1) {
           throw new Error(`Invalid XML in ${label}: unclosed closing tag at offset ${i}`);
         }
-        const rawName = trimmed.slice(i + 2, closeEnd).replace(/\s+$/, '');
+        const rawName = trimmed.slice(i + 2, closeEnd).trimEnd();
         if (!XML_NAME_RE.test(rawName)) {
           throw new Error(`Invalid XML in ${label}: invalid closing tag name "${rawName}"`);
         }

@@ -24,7 +24,7 @@ MeasureUp/
 ├── README.md                                 # Product documentation, Dual Adaptive visual kit, 3 Gates, 9-harness install guide
 ├── LICENSE                                   # GNU AGPL-3.0-only (commercial dual-licensing via https://thecrewis.here)
 ├── crew-persona.json                         # §4.5 self-describing Crew Universe persona manifest (version parity + repo-relative "tooling" discovery)
-├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.2.0", bin: measureup-sync)
+├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.2.1", bin: measureup-sync)
 ├── plugin.json                               # Root universal plugin manifest (NO hooks key; skills: "./skills", agents: "./agents")
 ├── gemini-extension.json                     # Gemini CLI manifest (contextFileName: "AGENTS.md")
 ├── favicon.ico                               # Multi-resolution root favicon (Delta Dana default)

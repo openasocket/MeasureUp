@@ -82,10 +82,10 @@ const URL_BASE64_RE = /^[A-Za-z0-9_-]+={0,2}$/;
 // Built dynamically so zero literal local-home path substrings exist in tracked source files.
 const LOCAL_POSIX_ROOTS = ['Users', 'home', 'private', 'var/folders', 'root', 'Volumes', 'etc', 'tmp'];
 const LOCAL_POSIX_PATH_SRC =
-  `(?:^|[\\s"'(=:,\\[])\\/+` +
+  `(?:^|[\\s"'(=:,\\[])\\/{1,3}` +
   `(?:${LOCAL_POSIX_ROOTS.map((p) => p.replace('/', '\\/')).join('|')})\\/[^\\s"'<>),\\]]+` +
-  `|(?:^|[\\s"'(=:,\\[])~(?:[A-Za-z0-9._-]+)?\\/[^\\s"'<>),\\]]+`;
-const LOCAL_WIN_PATH_SRC = '(?:\\\\\\\\\\?\\\\|//\\?/)?\\b[A-Za-z]:(?:\\\\+|/)[^\\s"\'<>),\\]]+';
+  `|(?:^|[\\s"'(=:,\\[])~(?:[A-Za-z0-9._-]{1,64})?\\/[^\\s"'<>),\\]]+`;
+const LOCAL_WIN_PATH_SRC = '(?:\\\\\\\\\\?\\\\|//\\?/)?(?<![A-Za-z0-9_])[A-Za-z]:(?:\\\\{1,3}|/)[^\\s"\'<>),\\]]+';
 
 const IPV4_SRC =
   '\\b(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\b';
@@ -96,7 +96,7 @@ const IPV6_SRC =
   '\\b(?:[0-9a-fA-F]{1,4}:){1,7}:(?![A-Za-z0-9_:])';
 
 const SENSITIVE_PATTERNS = [
-  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { name: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,48}PRIVATE KEY-----/ },
   { name: 'aws-key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { name: 'github-token', re: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/ },
   { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
@@ -106,12 +106,15 @@ const SENSITIVE_PATTERNS = [
   { name: 'npm-token', re: /\bnpm_[A-Za-z0-9]{20,}\b/ },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
   { name: 'url', re: /\bhttps?:\/\/[^\s"'<>]+/i },
-  { name: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/ },
+  {
+    name: 'email',
+    re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,10}[A-Za-z]{2,24}\b/,
+  },
   { name: 'ipv4', re: new RegExp(IPV4_SRC) },
   { name: 'ipv6', re: new RegExp(IPV6_SRC) },
   {
     name: 'internal-hostname',
-    re: /\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b/i,
+    re: /(?<![A-Za-z0-9_.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){0,10}\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b/i,
   },
   { name: 'local-path', re: new RegExp(`${LOCAL_POSIX_PATH_SRC}|${LOCAL_WIN_PATH_SRC}`, 'i') },
 ];
@@ -318,7 +321,7 @@ function decodeBase64Text(token) {
     return null;
   }
 
-  const unpadded = trimmed.replace(/=+$/, '');
+  const unpadded = trimmed.replace(/(?<!=)=+$/, '');
   const padCount = trimmed.length - unpadded.length;
   if (padCount > 2 || unpadded.includes('=')) return null;
   if (padCount > 0 && trimmed.length % 4 !== 0) return null;
@@ -369,6 +372,7 @@ function collectBase64Subtokens(span) {
   if (!/[_\-/+]/.test(span)) return out;
   const seen = new Set(out);
   for (const delim of ['_', '-', '/']) {
+    if (out.length >= MAX_BASE64_CANDIDATES) break;
     const idx = span.indexOf(delim);
     if (idx >= 0) {
       const suffix = span.slice(idx + 1);
@@ -378,6 +382,7 @@ function collectBase64Subtokens(span) {
       }
     }
     for (const part of span.split(delim)) {
+      if (out.length >= MAX_BASE64_CANDIDATES) break;
       if (part.length >= 12 && !seen.has(part)) {
         seen.add(part);
         out.push(part);
@@ -390,7 +395,7 @@ function collectBase64Subtokens(span) {
 function isPureBase64Line(line) {
   const trimmed = String(line || '').trim();
   if (trimmed.length < 8) return false;
-  const unpadded = trimmed.replace(/=+$/, '');
+  const unpadded = trimmed.replace(/(?<!=)=+$/, '');
   const pad = trimmed.length - unpadded.length;
   if (pad > 2 || !unpadded) return false;
   return /^[A-Za-z0-9+/_-]+$/.test(unpadded);

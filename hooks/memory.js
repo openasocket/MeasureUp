@@ -115,14 +115,32 @@ function validateSlug(value, label = 'slug') {
   return value;
 }
 
-function collectRawPayloadText(value, parts = []) {
+const MAX_MEMORY_WALK_DEPTH = 16;
+const MAX_MEMORY_WALK_NODES = 2000;
+
+function collectRawPayloadText(value, parts = [], state = null, depth = 0) {
+  const walkState = state || { seen: new WeakSet(), nodes: 0 };
   if (value === null || value === undefined) return parts.join('\n');
+  if (depth > MAX_MEMORY_WALK_DEPTH || walkState.nodes >= MAX_MEMORY_WALK_NODES) {
+    return parts.join('\n');
+  }
+  walkState.nodes += 1;
   if (typeof value === 'string') {
     if (value) parts.push(value);
   } else if (Array.isArray(value)) {
-    for (const item of value) collectRawPayloadText(item, parts);
+    if (walkState.seen.has(value)) return parts.join('\n');
+    walkState.seen.add(value);
+    for (const item of value) {
+      if (walkState.nodes >= MAX_MEMORY_WALK_NODES) break;
+      collectRawPayloadText(item, parts, walkState, depth + 1);
+    }
   } else if (typeof value === 'object') {
-    for (const v of Object.values(value)) collectRawPayloadText(v, parts);
+    if (walkState.seen.has(value)) return parts.join('\n');
+    walkState.seen.add(value);
+    for (const v of Object.values(value)) {
+      if (walkState.nodes >= MAX_MEMORY_WALK_NODES) break;
+      collectRawPayloadText(v, parts, walkState, depth + 1);
+    }
   }
   return parts.join('\n');
 }
@@ -578,19 +596,31 @@ function buildMemoryEnvelope(fields = {}) {
   return envelope;
 }
 
-function deepSanitizeValue(value, maxLen = 400) {
+function deepSanitizeValue(value, maxLen = 400, state = null, depth = 0) {
+  const walkState = state || { seen: new WeakSet(), nodes: 0 };
   if (value === null || value === undefined) return value;
+  if (depth > MAX_MEMORY_WALK_DEPTH || walkState.nodes >= MAX_MEMORY_WALK_NODES) {
+    return '[truncated]';
+  }
+  walkState.nodes += 1;
   if (typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') return sanitizeText(value, maxLen);
   if (Array.isArray(value)) {
-    return value.slice(0, 32).map((item) => deepSanitizeValue(item, Math.min(maxLen, 160)));
+    if (walkState.seen.has(value)) return '[circular]';
+    walkState.seen.add(value);
+    return value.slice(0, 32).map((item) =>
+      deepSanitizeValue(item, Math.min(maxLen, 160), walkState, depth + 1)
+    );
   }
   if (typeof value === 'object') {
+    if (walkState.seen.has(value)) return '[circular]';
+    walkState.seen.add(value);
     const out = {};
     for (const [k, v] of Object.entries(value)) {
+      if (walkState.nodes >= MAX_MEMORY_WALK_NODES) break;
       const cleanKey = sanitizeText(String(k), 64);
       if (!cleanKey) continue;
-      out[cleanKey] = deepSanitizeValue(v, maxLen);
+      out[cleanKey] = deepSanitizeValue(v, maxLen, walkState, depth + 1);
     }
     return out;
   }

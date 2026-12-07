@@ -54,12 +54,65 @@ const { CREW_STORE_FILES } = require('../hooks/ensemble');
 const MAX_STDOUT_JSON_BYTES = 8192;
 const MAX_EVENTS_LINES = 10000;
 const MAX_EVENTS_FILE_BYTES = 32 * 1024 * 1024; // 32 MiB bounded JSONL cap
+const MAX_EVENT_LINE_BYTES = 256 * 1024; // 256 KiB per JSONL event line
 const MAX_SCAN_FILES = 500;
 const HARD_MAX_SCAN_FILES = 2000;
+const MAX_SCAN_DEPTH = 32;
+const DEFAULT_SCAN_TIMEOUT_MS = 30000;
 const MAX_SOURCE_FILE_BYTES = 1 * 1024 * 1024; // 1 MiB per source file
 const MAX_TOTAL_SCAN_BYTES = 32 * 1024 * 1024; // 32 MiB total scanned bytes
+const MAX_LINE_LENGTH = 65536;
 const DEFAULT_LOCAL_DIR = '.local';
 const MAX_OBJECT_WALK_DEPTH = 16;
+const MAX_WALK_NODES = 100000;
+
+const SKIP_FILENAMES = Object.freeze(
+  new Set([
+    'package-lock.json',
+    'yarn.lock',
+    'pnpm-lock.yaml',
+    'bun.lockb',
+    'bun.lock',
+    'Cargo.lock',
+    'poetry.lock',
+    'Pipfile.lock',
+    'go.sum',
+    'composer.lock',
+    'Gemfile.lock',
+  ])
+);
+
+function isMinifiedFilename(name) {
+  return /\.(?:min|bundle)\.(?:js|mjs|cjs|ts|jsx|tsx)$/i.test(String(name || ''));
+}
+
+function isBinaryContent(text) {
+  const sampleLen = Math.min(text.length, 8192);
+  for (let i = 0; i < sampleLen; i += 1) {
+    if (text.charCodeAt(i) === 0) return true;
+  }
+  return false;
+}
+
+function isMinifiedSource(text) {
+  if (text.length <= 4096) return false;
+  let lineLen = 0;
+  let maxLineLen = 0;
+  let lineCount = 1;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) {
+      if (lineLen > maxLineLen) maxLineLen = lineLen;
+      lineLen = 0;
+      lineCount += 1;
+    } else {
+      lineLen += 1;
+    }
+  }
+  if (lineLen > maxLineLen) maxLineLen = lineLen;
+  if (maxLineLen > MAX_LINE_LENGTH) return true;
+  if (lineCount <= 5 && text.length / lineCount > 500) return true;
+  return false;
+}
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const SNAKE_CASE_OBJECT_ACTION_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
@@ -379,15 +432,38 @@ function isValidEventName(name) {
   return typeof name === 'string' && SNAKE_CASE_OBJECT_ACTION_RE.test(name);
 }
 
+function trimChars(str, charSet) {
+  const s = String(str || '');
+  let start = 0;
+  let end = s.length;
+  while (start < end && charSet.includes(s[start])) start += 1;
+  while (end > start && charSet.includes(s[end - 1])) end -= 1;
+  return s.slice(start, end);
+}
+
+function trimTrailingSemicolonsAndWhitespace(str) {
+  const s = String(str || '');
+  let end = s.length;
+  while (end > 0) {
+    const ch = s[end - 1];
+    if (ch === ';' || ch === ',' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return s.slice(0, end);
+}
+
 function normalizeKeyName(rawKey) {
   if (typeof rawKey !== 'string') return '';
-  return rawKey
+  const snake = rawKey
     .trim()
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
     .replace(/[-\s.]+/g, '_')
-    .toLowerCase()
-    .replace(/^_+|_+$/g, '');
+    .toLowerCase();
+  return trimChars(snake, '_');
 }
 
 /**
@@ -605,25 +681,47 @@ function scrubStringValue(val, maxLen = 400) {
   return s;
 }
 
-function scrubValue(val, depth = 0) {
-  if (depth > 12) return '[truncated]';
+function scrubValue(val, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) {
+  if (depth > 12 || (state.nodes >= MAX_WALK_NODES && val !== null && typeof val === 'object')) {
+    return '[truncated]';
+  }
+  state.nodes += 1;
   if (val === null || val === undefined) return val;
   if (typeof val === 'number') {
     return Number.isFinite(val) ? val : null;
   }
   if (typeof val === 'boolean') return val;
   if (typeof val === 'string') return scrubStringValue(val);
-  if (Array.isArray(val)) {
-    return val.map((item) => scrubValue(item, depth + 1));
-  }
   if (typeof val === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (v === undefined) continue;
-      const cleanKey = findSensitiveViolation(k) ? sanitizeText(k, 64) : k;
-      out[cleanKey] = scrubValue(v, depth + 1);
+    if (seen.has(val)) return '[circular]';
+    seen.add(val);
+    try {
+      if (Array.isArray(val)) {
+        const out = [];
+        for (let i = 0; i < val.length; i += 1) {
+          if (state.nodes >= MAX_WALK_NODES) {
+            out.push('[truncated]');
+            break;
+          }
+          out.push(scrubValue(val[i], depth + 1, seen, state));
+        }
+        return out;
+      }
+      const out = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (v === undefined) continue;
+        if (state.nodes >= MAX_WALK_NODES && depth > 0) break;
+        const cleanKey = findSensitiveViolation(k) ? sanitizeText(k, 64) : k;
+        if (state.nodes >= MAX_WALK_NODES && v !== null && typeof v === 'object') {
+          out[cleanKey] = Array.isArray(v) ? [] : '[truncated]';
+          continue;
+        }
+        out[cleanKey] = scrubValue(v, depth + 1, seen, state);
+      }
+      return out;
+    } finally {
+      seen.delete(val);
     }
-    return out;
   }
   return sanitizeText(String(val), 160);
 }
@@ -634,26 +732,37 @@ function deepCloneJson(obj) {
 
 function findLargestTruncatableArray(obj, pathPrefix = []) {
   let best = null;
-  const walk = (node, currentPath) => {
-    if (Array.isArray(node)) {
-      // Preserve compact summary.leakTypes until last resort
-      const joined = currentPath.join('.');
-      if (joined === 'summary.leakTypes' || joined === 'leakTypes') return;
-      if (node.length > 0) {
-        const serializedSize = Buffer.byteLength(JSON.stringify(node), 'utf8');
-        if (!best || serializedSize > best.bytes) {
-          best = { path: currentPath, ref: node, bytes: serializedSize };
+  const seen = new WeakSet();
+  let visitedNodes = 0;
+  const walk = (node, currentPath, depth) => {
+    if (depth > 12 || visitedNodes >= MAX_WALK_NODES) return;
+    if (!node || typeof node !== 'object') return;
+    if (seen.has(node)) return;
+    seen.add(node);
+    visitedNodes += 1;
+    try {
+      if (Array.isArray(node)) {
+        // Preserve compact summary.leakTypes until last resort
+        const joined = currentPath.join('.');
+        if (joined === 'summary.leakTypes' || joined === 'leakTypes') return;
+        if (node.length > 0) {
+          const serializedSize = Buffer.byteLength(JSON.stringify(node), 'utf8');
+          if (!best || serializedSize > best.bytes) {
+            best = { path: currentPath, ref: node, bytes: serializedSize };
+          }
+        }
+        return;
+      }
+      if (isPlainObject(node)) {
+        for (const [k, v] of Object.entries(node)) {
+          walk(v, [...currentPath, k], depth + 1);
         }
       }
-      return;
-    }
-    if (isPlainObject(node)) {
-      for (const [k, v] of Object.entries(node)) {
-        walk(v, [...currentPath, k]);
-      }
+    } finally {
+      seen.delete(node);
     }
   };
-  walk(obj, pathPrefix);
+  walk(obj, pathPrefix, 0);
   return best;
 }
 
@@ -668,8 +777,8 @@ function setNestedField(root, pathParts, value) {
 
 /**
  * Scrub all string leaves and enforce hard `<= maxBytes` (default 8192B) compact JSON
- * stdout ceiling. Truncates bulky finding arrays cleanly while preserving gate verdict,
- * `safeGateNonOverridable`, `summary`, `inboxProposal`, and `artifactPath`.
+ * stdout ceiling. Truncates bulky finding arrays cleanly via O(log N) binary search
+ * while preserving gate verdict, `safeGateNonOverridable`, `summary`, `inboxProposal`, and `artifactPath`.
  */
 function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
   const cap = Number.isInteger(maxBytes) && maxBytes >= 256 ? maxBytes : MAX_STDOUT_JSON_BYTES;
@@ -683,19 +792,31 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
   // Defense-in-depth whole-payload sensitive-token sweep
   if (findSensitiveViolation(json) || EXTRA_SECRET_GLOBAL_RE.test(json)) {
     EXTRA_SECRET_GLOBAL_RE.lastIndex = 0;
-    const strictScrub = (node) => {
+    const strictSeen = new WeakSet();
+    let strictNodes = 0;
+    const strictScrub = (node, depth = 0) => {
+      if (depth > 12 || strictNodes >= MAX_WALK_NODES) return '[truncated]';
+      strictNodes += 1;
       if (typeof node === 'string') return scrubStringValue(node, 240);
-      if (Array.isArray(node)) return node.map(strictScrub);
-      if (isPlainObject(node)) {
-        const out = {};
-        for (const [k, v] of Object.entries(node)) {
-          out[sanitizeText(k, 64) || k] = strictScrub(v);
+      if (node && typeof node === 'object') {
+        if (strictSeen.has(node)) return '[circular]';
+        strictSeen.add(node);
+        try {
+          if (Array.isArray(node)) return node.map((item) => strictScrub(item, depth + 1));
+          if (isPlainObject(node)) {
+            const out = {};
+            for (const [k, v] of Object.entries(node)) {
+              out[sanitizeText(k, 64) || k] = strictScrub(v, depth + 1);
+            }
+            return out;
+          }
+        } finally {
+          strictSeen.delete(node);
         }
-        return out;
       }
       return node;
     };
-    clean = strictScrub(clean);
+    clean = strictScrub(clean, 0);
     json = JSON.stringify(clean);
   }
   EXTRA_SECRET_GLOBAL_RE.lastIndex = 0;
@@ -710,8 +831,8 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     working.truncatedArrays = {};
   }
 
-  // Progressively trim largest arrays (findings, duplicateKeySamples, etc.) until <= cap
-  for (let iter = 0; iter < 64; iter += 1) {
+  // O(log N) binary-search prefix truncation of the largest arrays until <= cap.
+  for (let iter = 0; iter < 16; iter += 1) {
     json = JSON.stringify(working);
     if (Buffer.byteLength(json, 'utf8') <= cap) {
       return json;
@@ -721,11 +842,39 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
 
     const fieldKey = target.path.join('.');
     const prevOmitted = Number(working.truncatedArrays[fieldKey] || 0);
-    const curLen = target.ref.length;
-    const nextLen = curLen > 8 ? Math.floor(curLen / 2) : curLen > 1 ? Math.floor(curLen / 2) : 0;
-    const dropped = curLen - nextLen;
-    working.truncatedArrays[fieldKey] = prevOmitted + dropped;
-    setNestedField(working, target.path, target.ref.slice(0, nextLen));
+    const fullArr = target.ref;
+    const fullLen = fullArr.length;
+
+    // Fast path: check if emptying this array completely still exceeds cap.
+    working.truncatedArrays[fieldKey] = prevOmitted + fullLen;
+    setNestedField(working, target.path, []);
+    const emptyJson = JSON.stringify(working);
+    if (Buffer.byteLength(emptyJson, 'utf8') > cap) {
+      json = emptyJson;
+      continue;
+    }
+
+    // Binary search for the exact largest prefix length that fits within cap.
+    let lo = 0;
+    let hi = fullLen - 1;
+    let bestLen = 0;
+    let bestJson = emptyJson;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      working.truncatedArrays[fieldKey] = prevOmitted + (fullLen - mid);
+      setNestedField(working, target.path, fullArr.slice(0, mid));
+      const candidateJson = JSON.stringify(working);
+      if (Buffer.byteLength(candidateJson, 'utf8') <= cap) {
+        bestLen = mid;
+        bestJson = candidateJson;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    working.truncatedArrays[fieldKey] = prevOmitted + (fullLen - bestLen);
+    setNestedField(working, target.path, fullArr.slice(0, bestLen));
+    return bestJson;
   }
 
   json = JSON.stringify(working);
@@ -1287,6 +1436,36 @@ function findSilentTryCatchRanges(masked, ext) {
   return ranges;
 }
 
+// O(N) check for `if (... ref.current ...)` without polynomial [^)]* backtracking.
+function hasIfCurrentRefGuard(bodyMasked) {
+  const ifRe = /\bif\s*\(/g;
+  let m;
+  while ((m = ifRe.exec(bodyMasked)) !== null) {
+    const openIdx = m.index + m[0].length - 1;
+    const closeIdx = findMatchingDelimiter(bodyMasked, openIdx, '(', ')');
+    if (closeIdx < 0) return false;
+    const cond = bodyMasked.slice(openIdx + 1, closeIdx);
+    if (/\b[A-Za-z_$][\w$]*\s*\.\s*current\b/.test(cond)) return true;
+    ifRe.lastIndex = closeIdx + 1;
+  }
+  return false;
+}
+
+// O(N) check for function/method declaration suffix (`{`, `=>`, or `: ReturnType {` / `: ReturnType =>`)
+// without overlapping character-class + trailing whitespace backtracking.
+function isFunctionDefinitionSuffix(suffixWindow) {
+  const trimmed = String(suffixWindow || '').trimStart();
+  if (trimmed.startsWith('{') || trimmed.startsWith('=>')) return true;
+  if (!trimmed.startsWith(':')) return false;
+  for (let i = 1; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '{') return true;
+    if (ch === '=' && trimmed[i + 1] === '>') return true;
+    if (!/[\w<>\[\]|&.,?\s]/.test(ch)) return false;
+  }
+  return false;
+}
+
 /**
  * Find React `useEffect(...)` callback ranges in JS/TS/JSX/TSX files and detect
  * whether each effect has an explicit ref-based deduplication guard.
@@ -1307,7 +1486,7 @@ function findUnguardedUseEffectRanges(source, masked, ext) {
     // or `if (!hasTracked.current) { ... }` or `!sent.current && (...)`) — bare DOM ref usage like `inputRef.current.focus()`
     // without a conditional check is NOT a deduplication guard.
     const hasRefGuard =
-      /\bif\s*\([^)]*\b[A-Za-z_$][\w$]*\s*\.\s*current\b/.test(bodyMasked) ||
+      hasIfCurrentRefGuard(bodyMasked) ||
       /\b[A-Za-z_$][\w$]*\s*\.\s*current\s*(?:&&|\|\||\?(?![.?]))/.test(bodyMasked) ||
       /!\s*[A-Za-z_$][\w$]*\s*\.\s*current\s*&&/.test(bodyMasked);
 
@@ -1338,7 +1517,7 @@ function hasInlineSilentDrop(masked, callStartIdx, closeParenIdx, ext) {
         /^(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?:\{\s*(?:return\s*;?)?\s*\}|null|undefined|void\s+0)$/.test(
           handler
         ) ||
-        /^(?:async\s+)?function\s*(?:[A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{\s*(?:return\s*;?)?\s*\}$/.test(handler)
+        /^(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{\s*(?:return\s*;?)?\s*\}$/.test(handler)
       ) {
         return true;
       }
@@ -1389,7 +1568,7 @@ function scanCodeSource(source, fileDisplayPath, ext) {
       continue;
     }
     const suffixWindow = masked.slice(closeParen + 1, Math.min(masked.length, closeParen + 64));
-    if (/^\s*(?::\s*[\w<>\[\]|&.,?\s]+)?\s*(?:\{|=>)/.test(suffixWindow)) {
+    if (isFunctionDefinitionSuffix(suffixWindow)) {
       continue;
     }
 
@@ -1495,7 +1674,7 @@ function scanCodeSource(source, fileDisplayPath, ext) {
         message: `Missing required schemaVersion in ${emitterName}() payload.`,
       });
     } else if (!svProp.shorthand) {
-      const val = svProp.valueRaw.replace(/[;,\s]+$/, '');
+      const val = trimTrailingSemicolonsAndWhitespace(svProp.valueRaw);
       if (/^(?:-?\d+(?:\.\d+)?|['"`].*['"`]|null|undefined|false|true)$/.test(val)) {
         const num = Number(val);
         if (!/^\d+$/.test(val) || !Number.isInteger(num) || num < 1) {
@@ -1536,7 +1715,7 @@ function scanCodeSource(source, fileDisplayPath, ext) {
         message: `Missing required idempotencyKey in ${emitterName}() payload.`,
       });
     } else if (!ikProp.shorthand) {
-      const val = ikProp.valueRaw.replace(/[;,\s]+$/, '');
+      const val = trimTrailingSemicolonsAndWhitespace(ikProp.valueRaw);
       const litVal = extractExactStringLiteral(val);
       if (val === 'null' || val === 'undefined' || val === 'None' || (litVal !== null && litVal.trim() === '')) {
         findings.push({
@@ -1676,17 +1855,27 @@ function scanCodeSource(source, fileDisplayPath, ext) {
 // Subcommand 1: `scan-code`
 // ---------------------------------------------------------------------------
 
-function collectSourceFiles(targetAbs, targetStat, maxFiles) {
+function collectSourceFiles(targetAbs, targetStat, maxFiles, opts = {}) {
+  const maxDepthRaw = Number(opts.maxDepth ?? MAX_SCAN_DEPTH);
+  const maxDepth = Number.isFinite(maxDepthRaw) && maxDepthRaw >= 1 ? Math.floor(maxDepthRaw) : MAX_SCAN_DEPTH;
+  const deadlineMs = Number.isFinite(opts.deadlineMs) ? opts.deadlineMs : null;
+
   const files = [];
   let truncated = false;
   let skippedSymlinks = 0;
+  let skippedMinified = 0;
+  let maxDepthHit = false;
+  let timedOut = false;
 
   if (targetStat.isFile()) {
+    const base = path.basename(targetAbs);
     const ext = path.extname(targetAbs).toLowerCase();
-    if (SCAN_EXTENSIONS.has(ext)) {
+    if (SKIP_FILENAMES.has(base) || isMinifiedFilename(base)) {
+      skippedMinified += 1;
+    } else if (SCAN_EXTENSIONS.has(ext)) {
       files.push({ absPath: targetAbs, ext });
     }
-    return { files, truncated, skippedSymlinks };
+    return { files, truncated, skippedSymlinks, skippedMinified, maxDepthHit, timedOut };
   }
 
   if (!targetStat.isDirectory()) {
@@ -1695,11 +1884,31 @@ function collectSourceFiles(targetAbs, targetStat, maxFiles) {
     throw err;
   }
 
-  const stack = [targetAbs];
+  const visitedDirs = new Set();
+  if (targetStat && typeof targetStat.dev === 'number' && typeof targetStat.ino === 'number') {
+    visitedDirs.add(`${targetStat.dev}:${targetStat.ino}`);
+  }
+
+  const stack = [{ dir: targetAbs, depth: 0 }];
   while (stack.length > 0) {
-    const currentDir = stack.pop();
-    const entries = fs.readdirSync(currentDir).sort().reverse();
+    if (deadlineMs !== null && Date.now() >= deadlineMs) {
+      timedOut = true;
+      truncated = true;
+      return { files, truncated, skippedSymlinks, skippedMinified, maxDepthHit, timedOut };
+    }
+    const { dir: currentDir, depth } = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(currentDir).sort().reverse();
+    } catch {
+      continue;
+    }
     for (const entryName of entries) {
+      if (deadlineMs !== null && Date.now() >= deadlineMs) {
+        timedOut = true;
+        truncated = true;
+        return { files, truncated, skippedSymlinks, skippedMinified, maxDepthHit, timedOut };
+      }
       const entryPath = path.join(currentDir, entryName);
       let st;
       try {
@@ -1713,20 +1922,31 @@ function collectSourceFiles(targetAbs, targetStat, maxFiles) {
       }
       if (st.isDirectory()) {
         if (SKIP_DIRS.has(entryName)) continue;
-        stack.push(entryPath);
+        if (depth + 1 > maxDepth) {
+          maxDepthHit = true;
+          continue;
+        }
+        const devIno = `${st.dev}:${st.ino}`;
+        if (visitedDirs.has(devIno)) continue;
+        visitedDirs.add(devIno);
+        stack.push({ dir: entryPath, depth: depth + 1 });
       } else if (st.isFile()) {
+        if (SKIP_FILENAMES.has(entryName) || isMinifiedFilename(entryName)) {
+          skippedMinified += 1;
+          continue;
+        }
         const ext = path.extname(entryName).toLowerCase();
         if (!SCAN_EXTENSIONS.has(ext)) continue;
         if (files.length >= maxFiles) {
           truncated = true;
-          return { files, truncated, skippedSymlinks };
+          return { files, truncated, skippedSymlinks, skippedMinified, maxDepthHit, timedOut };
         }
         files.push({ absPath: entryPath, ext });
       }
     }
   }
 
-  return { files, truncated, skippedSymlinks };
+  return { files, truncated, skippedSymlinks, skippedMinified, maxDepthHit, timedOut };
 }
 
 function serializeScanCodeFindingsCsv(findings) {
@@ -1764,11 +1984,26 @@ function runScanCode(params = {}, opts = {}) {
     ? Math.max(1, Math.min(HARD_MAX_SCAN_FILES, Math.floor(maxFilesRaw)))
     : MAX_SCAN_FILES;
 
+  const maxDepthRaw = Number(input.maxDepth ?? options.maxDepth ?? MAX_SCAN_DEPTH);
+  const maxDepth = Number.isFinite(maxDepthRaw) && maxDepthRaw >= 1 ? Math.floor(maxDepthRaw) : MAX_SCAN_DEPTH;
+  const timeoutMsRaw = Number(input.timeoutMs ?? options.timeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(timeoutMsRaw) && timeoutMsRaw >= 0 ? timeoutMsRaw : DEFAULT_SCAN_TIMEOUT_MS;
+  const deadlineMs = timeoutMs > 0 ? Date.now() + timeoutMs : Date.now();
+
   const { absPath, displayPath, stat } = resolveContainedInputPath(targetArg, cwd, {
     root: input.root || options.root || null,
   });
 
-  const { files, truncated: filesTruncated, skippedSymlinks } = collectSourceFiles(absPath, stat, maxFiles);
+  const collected = collectSourceFiles(absPath, stat, maxFiles, { maxDepth, deadlineMs });
+  const {
+    files,
+    truncated: filesTruncated,
+    skippedSymlinks,
+    maxDepthHit,
+  } = collected;
+  let skippedMinified = collected.skippedMinified;
+  let skippedBinary = 0;
+  let timedOut = collected.timedOut;
   const baseForDisplay = stat.isDirectory() ? absPath : path.dirname(absPath);
 
   const allFindings = [];
@@ -1779,6 +2014,10 @@ function runScanCode(params = {}, opts = {}) {
   let bytesTruncated = false;
 
   for (const fileInfo of files) {
+    if (Date.now() >= deadlineMs) {
+      timedOut = true;
+      break;
+    }
     if (totalBytesScanned >= MAX_TOTAL_SCAN_BYTES) {
       bytesTruncated = true;
       break;
@@ -1811,6 +2050,15 @@ function runScanCode(params = {}, opts = {}) {
         continue;
       }
       throw err;
+    }
+
+    if (isBinaryContent(content)) {
+      skippedBinary += 1;
+      continue;
+    }
+    if (isMinifiedSource(content)) {
+      skippedMinified += 1;
+      continue;
     }
 
     totalBytesScanned += Buffer.byteLength(content, 'utf8');
@@ -1868,8 +2116,12 @@ function runScanCode(params = {}, opts = {}) {
 
   const summary = {
     filesScanned,
-    filesTruncated: filesTruncated || bytesTruncated,
+    filesTruncated: filesTruncated || bytesTruncated || timedOut,
     skippedSymlinks,
+    skippedBinary,
+    skippedMinified,
+    maxDepthHit,
+    timedOut,
     emittersFound,
     invalidNameCount: countsByCode.invalid_event_name || 0,
     dynamicNameCount: countsByCode.dynamic_event_name || 0,
@@ -1940,8 +2192,9 @@ function runScanCode(params = {}, opts = {}) {
 // Subcommand 2: `audit-events`
 // ---------------------------------------------------------------------------
 
-function walkEventForLeaks(node, pathPrefix, onLeak, depth = 0) {
-  if (depth > MAX_OBJECT_WALK_DEPTH) return;
+function walkEventForLeaks(node, pathPrefix, onLeak, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) {
+  if (depth > MAX_OBJECT_WALK_DEPTH || state.nodes >= MAX_WALK_NODES) return;
+  state.nodes += 1;
   if (node === null || node === undefined || typeof node === 'boolean') return;
 
   if (typeof node === 'string' || typeof node === 'number') {
@@ -1956,27 +2209,35 @@ function walkEventForLeaks(node, pathPrefix, onLeak, depth = 0) {
     return;
   }
 
-  if (Array.isArray(node)) {
-    for (let i = 0; i < node.length; i += 1) {
-      walkEventForLeaks(node[i], `${pathPrefix}[${i}]`, onLeak, depth + 1);
-    }
-    return;
-  }
-
   if (typeof node === 'object') {
-    for (const [key, val] of Object.entries(node)) {
-      const keyValLeak = detectSensitiveLeak(key);
-      const safeKey = keyValLeak ? '[redacted-key]' : sanitizeText(key, 64);
-      const nextPath = pathPrefix ? `${pathPrefix}.${safeKey}` : safeKey;
-      const keyLeak = detectSensitiveKey(key) || keyValLeak;
-      if (keyLeak) {
-        onLeak({
-          code: 'sensitive_property_key',
-          leakType: keyLeak,
-          field: nextPath,
-        });
+    if (seen.has(node)) return;
+    seen.add(node);
+    try {
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i += 1) {
+          if (state.nodes >= MAX_WALK_NODES) break;
+          walkEventForLeaks(node[i], `${pathPrefix}[${i}]`, onLeak, depth + 1, seen, state);
+        }
+        return;
       }
-      walkEventForLeaks(val, nextPath, onLeak, depth + 1);
+
+      for (const [key, val] of Object.entries(node)) {
+        if (state.nodes >= MAX_WALK_NODES) break;
+        const keyValLeak = detectSensitiveLeak(key);
+        const safeKey = keyValLeak ? '[redacted-key]' : sanitizeText(key, 64);
+        const nextPath = pathPrefix ? `${pathPrefix}.${safeKey}` : safeKey;
+        const keyLeak = detectSensitiveKey(key) || keyValLeak;
+        if (keyLeak) {
+          onLeak({
+            code: 'sensitive_property_key',
+            leakType: keyLeak,
+            field: nextPath,
+          });
+        }
+        walkEventForLeaks(val, nextPath, onLeak, depth + 1, seen, state);
+      }
+    } finally {
+      seen.delete(node);
     }
   }
 }
@@ -2023,6 +2284,9 @@ function runAuditEvents(params = {}, opts = {}) {
 
   const maxDupRatePctRaw = Number(input.maxDupRatePct ?? options.maxDupRatePct ?? 0);
   const maxDupRatePct = Number.isFinite(maxDupRatePctRaw) && maxDupRatePctRaw >= 0 ? maxDupRatePctRaw : 0;
+  const timeoutMsRaw = Number(input.timeoutMs ?? options.timeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(timeoutMsRaw) && timeoutMsRaw >= 0 ? timeoutMsRaw : DEFAULT_SCAN_TIMEOUT_MS;
+  const deadlineMs = timeoutMs > 0 ? Date.now() + timeoutMs : Date.now();
 
   const { absPath, displayPath, stat } = resolveContainedInputPath(targetArg, cwd, {
     root: input.root || options.root || null,
@@ -2062,9 +2326,45 @@ function runAuditEvents(params = {}, opts = {}) {
   let invalidJsonLines = 0;
   let parsedEventCount = 0;
   let duplicateEventCount = 0;
+  let skippedOversizedLines = 0;
+  let timedOut = false;
 
   for (const entry of toAudit) {
+    if (Date.now() >= deadlineMs) {
+      timedOut = true;
+      break;
+    }
     const { lineNo, raw } = entry;
+    if (Buffer.byteLength(raw, 'utf8') > MAX_EVENT_LINE_BYTES) {
+      skippedOversizedLines += 1;
+      findings.push({
+        line: lineNo,
+        eventName: null,
+        code: 'oversized_event_line',
+        severity: 'high',
+        category: 'bounds',
+        hardBlock: false,
+        leakType: null,
+        field: null,
+        message: `Line ${lineNo} exceeds ${MAX_EVENT_LINE_BYTES} byte single-event cap and was skipped.`,
+      });
+      const prefixLeak = detectSensitiveLeak(raw.slice(0, 16384));
+      if (prefixLeak) {
+        leakTypes.add(prefixLeak);
+        findings.push({
+          line: lineNo,
+          eventName: null,
+          code: 'sensitive_event_value',
+          severity: 'critical',
+          category: 'privacy',
+          hardBlock: true,
+          leakType: prefixLeak,
+          field: '$raw',
+          message: `Detected ${prefixLeak} inside oversized JSONL line ${lineNo} [REDACTED].`,
+        });
+      }
+      continue;
+    }
     let ev;
     try {
       ev = JSON.parse(raw);
@@ -2372,7 +2672,9 @@ function runAuditEvents(params = {}, opts = {}) {
   const summary = {
     linesEvaluated: toAudit.length,
     totalNonEmptyLines,
-    linesTruncated,
+    linesTruncated: linesTruncated || timedOut,
+    skippedOversizedLines,
+    timedOut,
     parsedEventCount,
     validEvents,
     invalidJsonLines,

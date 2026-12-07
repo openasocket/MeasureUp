@@ -1401,21 +1401,35 @@ function parseCloudPricingPayload(payload, pricingSource, datasetVersion) {
     }
   };
 
+  const MAX_CLOUD_PRICING_NODES = 20000;
+  const seenMaps = new WeakSet();
+  let visitedNodes = 0;
+
   const ingestMap = (obj, prefix = '') => {
-    for (const [k, v] of Object.entries(obj)) {
-      if (LITELLM_METADATA_KEYS.has(k)) continue;
-      if (!isPlainObject(v)) continue;
-      const fullKey = prefix ? `${prefix}:${k}` : k;
-      const direct = normalizeCloudEntry(fullKey, v, pricingSource, datasetVersion);
-      if (direct) {
-        rates[direct.key] = direct;
-      } else {
-        // Support nested provider -> category -> resource maps up to 3 levels deep.
-        const depth = fullKey.split(':').length;
-        if (depth < 3) {
-          ingestMap(v, fullKey);
+    if (!obj || typeof obj !== 'object' || seenMaps.has(obj) || visitedNodes >= MAX_CLOUD_PRICING_NODES) {
+      return;
+    }
+    seenMaps.add(obj);
+    try {
+      for (const [k, v] of Object.entries(obj)) {
+        if (visitedNodes >= MAX_CLOUD_PRICING_NODES) break;
+        visitedNodes += 1;
+        if (LITELLM_METADATA_KEYS.has(k)) continue;
+        if (!isPlainObject(v)) continue;
+        const fullKey = prefix ? `${prefix}:${k}` : k;
+        const direct = normalizeCloudEntry(fullKey, v, pricingSource, datasetVersion);
+        if (direct) {
+          rates[direct.key] = direct;
+        } else {
+          // Support nested provider -> category -> resource maps up to 3 levels deep.
+          const depth = fullKey.split(':').length;
+          if (depth < 3) {
+            ingestMap(v, fullKey);
+          }
         }
       }
+    } finally {
+      seenMaps.delete(obj);
     }
   };
 

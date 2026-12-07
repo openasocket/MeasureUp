@@ -49,6 +49,8 @@ const MAX_SQL_BYTES = 32 * 1024;
 const MAX_FENCE_INPUT_BYTES = 256 * 1024;
 const MAX_TOOLS_COUNT = 64;
 const MAX_OBJECT_WALK_DEPTH = 16;
+const MAX_WALK_NODES = 100000;
+const MAX_SQL_PAREN_DEPTH = 64;
 
 const DEFAULT_FENCING_TAG = 'untrusted_external_human_data';
 const DEFAULT_TEMPLATES_DIR = path.join(__dirname, 'templates');
@@ -66,11 +68,11 @@ const ANSI_ESCAPE_RE =
 const CONNECTOR_SECRET_PATTERNS = Object.freeze([
   {
     name: 'uri-credentials',
-    re: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s"'<>:@]+:[^/\s"'<>@]*@/i,
+    re: /(?<![A-Za-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^/\s"'<>:@]+:[^/\s"'<>@]*@/i,
   },
   {
     name: 'dsn-uri',
-    re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/i,
+    re: /(?<![A-Za-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'<>]+/i,
   },
   {
     name: 'dsn-kv-secret',
@@ -527,17 +529,43 @@ function scrubMessage(text, maxLen = 220) {
   return cleaned;
 }
 
-function scrubValue(val, depth = 0) {
-  if (depth > MAX_OBJECT_WALK_DEPTH) return '[truncated]';
+function scrubValue(val, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) {
+  if (depth > MAX_OBJECT_WALK_DEPTH || (state.nodes >= MAX_WALK_NODES && val !== null && typeof val === 'object')) {
+    return '[truncated]';
+  }
+  state.nodes += 1;
   if (typeof val === 'string') return scrubMessage(val, 240);
-  if (Array.isArray(val)) return val.map((item) => scrubValue(item, depth + 1));
-  if (isPlainObject(val)) {
-    const out = {};
-    for (const [k, v] of Object.entries(val)) {
-      const safeKey = scrubMessage(k, 64) || 'field';
-      out[safeKey] = scrubValue(v, depth + 1);
+  if (val && typeof val === 'object') {
+    if (seen.has(val)) return '[circular]';
+    seen.add(val);
+    try {
+      if (Array.isArray(val)) {
+        const out = [];
+        for (let i = 0; i < val.length; i += 1) {
+          if (state.nodes >= MAX_WALK_NODES) {
+            out.push('[truncated]');
+            break;
+          }
+          out.push(scrubValue(val[i], depth + 1, seen, state));
+        }
+        return out;
+      }
+      if (isPlainObject(val)) {
+        const out = {};
+        for (const [k, v] of Object.entries(val)) {
+          if (state.nodes >= MAX_WALK_NODES && depth > 0) break;
+          const safeKey = scrubMessage(k, 64) || 'field';
+          if (state.nodes >= MAX_WALK_NODES && v !== null && typeof v === 'object') {
+            out[safeKey] = Array.isArray(v) ? [] : '[truncated]';
+            continue;
+          }
+          out[safeKey] = scrubValue(v, depth + 1, seen, state);
+        }
+        return out;
+      }
+    } finally {
+      seen.delete(val);
     }
-    return out;
   }
   return val;
 }
@@ -546,23 +574,31 @@ function deepCloneJson(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
-function findLargestTruncatableArray(node, currentPath = []) {
-  let best = null;
-  if (Array.isArray(node)) {
-    if (node.length > 0 && currentPath.length > 0) {
-      best = { path: currentPath, ref: node, size: JSON.stringify(node).length };
+function findLargestTruncatableArray(node, currentPath = [], seen = new WeakSet(), state = { nodes: 0 }, depth = 0) {
+  if (depth > MAX_OBJECT_WALK_DEPTH || state.nodes >= MAX_WALK_NODES) return null;
+  if (!node || typeof node !== 'object' || seen.has(node)) return null;
+  seen.add(node);
+  state.nodes += 1;
+  try {
+    let best = null;
+    if (Array.isArray(node)) {
+      if (node.length > 0 && currentPath.length > 0) {
+        best = { path: currentPath, ref: node, size: JSON.stringify(node).length };
+      }
+      return best;
+    }
+    if (!isPlainObject(node)) return null;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === 'truncatedArrays') continue;
+      const cand = findLargestTruncatableArray(v, currentPath.concat(k), seen, state, depth + 1);
+      if (cand && (!best || cand.size > best.size)) {
+        best = cand;
+      }
     }
     return best;
+  } finally {
+    seen.delete(node);
   }
-  if (!isPlainObject(node)) return null;
-  for (const [k, v] of Object.entries(node)) {
-    if (k === 'truncatedArrays') continue;
-    const cand = findLargestTruncatableArray(v, currentPath.concat(k));
-    if (cand && (!best || cand.size > best.size)) {
-      best = cand;
-    }
-  }
-  return best;
 }
 
 function setNestedField(root, pathParts, value) {
@@ -606,7 +642,8 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     working.truncatedArrays = {};
   }
 
-  for (let iter = 0; iter < 64; iter += 1) {
+  // O(log N) binary-search prefix truncation of the largest arrays until <= cap.
+  for (let iter = 0; iter < 16; iter += 1) {
     json = JSON.stringify(working);
     if (Buffer.byteLength(json, 'utf8') <= cap) {
       return json;
@@ -615,10 +652,37 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     if (!target) break;
     const fieldKey = target.path.join('.');
     const prevOmitted = Number(working.truncatedArrays[fieldKey] || 0);
-    const curLen = target.ref.length;
-    const nextLen = curLen > 1 ? Math.floor(curLen / 2) : 0;
-    working.truncatedArrays[fieldKey] = prevOmitted + (curLen - nextLen);
-    setNestedField(working, target.path, target.ref.slice(0, nextLen));
+    const fullArr = target.ref;
+    const fullLen = fullArr.length;
+
+    working.truncatedArrays[fieldKey] = prevOmitted + fullLen;
+    setNestedField(working, target.path, []);
+    const emptyJson = JSON.stringify(working);
+    if (Buffer.byteLength(emptyJson, 'utf8') > cap) {
+      json = emptyJson;
+      continue;
+    }
+
+    let lo = 0;
+    let hi = fullLen - 1;
+    let bestLen = 0;
+    let bestJson = emptyJson;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      working.truncatedArrays[fieldKey] = prevOmitted + (fullLen - mid);
+      setNestedField(working, target.path, fullArr.slice(0, mid));
+      const candidateJson = JSON.stringify(working);
+      if (Buffer.byteLength(candidateJson, 'utf8') <= cap) {
+        bestLen = mid;
+        bestJson = candidateJson;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    working.truncatedArrays[fieldKey] = prevOmitted + (fullLen - bestLen);
+    setNestedField(working, target.path, fullArr.slice(0, bestLen));
+    return bestJson;
   }
 
   json = JSON.stringify(working);
@@ -797,7 +861,16 @@ function validateToolsAllowlist(list, fieldName, errors) {
   return out;
 }
 
-function scanConfigTree(node, fieldPath, errors, visited, depth = 0) {
+function scanConfigTree(node, fieldPath, errors, visited, depth = 0, state = { nodes: 0 }) {
+  if (state.nodes >= MAX_WALK_NODES) {
+    errors.push({
+      code: 'E_CONFIG_TOO_LARGE',
+      field: fieldPath || '$',
+      message: `Connector config exceeds maximum node budget (${MAX_WALK_NODES})`,
+    });
+    return;
+  }
+  state.nodes += 1;
   if (depth > MAX_OBJECT_WALK_DEPTH) {
     errors.push({
       code: 'E_CONFIG_TOO_DEEP',
@@ -830,7 +903,8 @@ function scanConfigTree(node, fieldPath, errors, visited, depth = 0) {
     if (visited.has(node)) return;
     visited.add(node);
     for (let i = 0; i < node.length; i += 1) {
-      scanConfigTree(node[i], `${fieldPath}[${i}]`, errors, visited, depth + 1);
+      if (state.nodes >= MAX_WALK_NODES) break;
+      scanConfigTree(node[i], `${fieldPath}[${i}]`, errors, visited, depth + 1, state);
     }
     return;
   }
@@ -937,7 +1011,8 @@ function scanConfigTree(node, fieldPath, errors, visited, depth = 0) {
       }
     }
 
-    scanConfigTree(val, nextPath, errors, visited, depth + 1);
+    if (state.nodes >= MAX_WALK_NODES) break;
+    scanConfigTree(val, nextPath, errors, visited, depth + 1, state);
   }
 }
 
@@ -1581,6 +1656,14 @@ function tokenizeSql(sql) {
     if (ch === '(') {
       tokens.push({ type: 'lparen', value: '(', depth, offset: i });
       depth += 1;
+      if (depth > MAX_SQL_PAREN_DEPTH) {
+        errors.push({
+          code: 'E_SQL_MAX_DEPTH',
+          message: `SQL parenthesis nesting exceeds maximum depth (${MAX_SQL_PAREN_DEPTH})`,
+          offset: i,
+        });
+        break;
+      }
       i += 1;
       continue;
     }
@@ -2006,6 +2089,14 @@ function validateReadOnlySql(sql, options = {}) {
 // 3. Untrusted External MCP Payload Fencer
 // ---------------------------------------------------------------------------
 
+function trimUnderscores(str) {
+  let start = 0;
+  let end = str.length;
+  while (start < end && str[start] === '_') start += 1;
+  while (end > start && str[end - 1] === '_') end -= 1;
+  return str.slice(start, end);
+}
+
 function sanitizeSourceId(sourceId) {
   const rawStripped = stripInvisibleChars(String(sourceId == null ? '' : sourceId))
     .replace(ANSI_ESCAPE_RE, '')
@@ -2013,10 +2104,7 @@ function sanitizeSourceId(sourceId) {
   if (!rawStripped || findConnectorSecretViolation(rawStripped)) {
     return 'unknown';
   }
-  const cleaned = rawStripped
-    .replace(/[^a-zA-Z0-9_.-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 64);
+  const cleaned = trimUnderscores(rawStripped.replace(/[^a-zA-Z0-9_.-]+/g, '_')).slice(0, 64);
   if (!cleaned || findConnectorSecretViolation(cleaned)) {
     return 'unknown';
   }
@@ -2040,8 +2128,8 @@ function neutralizeFenceAndWireTags(input) {
   let fenceEscapesNeutralized = 0;
   let wireTagsNeutralized = 0;
 
-  const fenceTagRe = /<\s*\/?\s*untrusted_external_human_data\b(?:[^>]{0,256}>|[^>\n]*)/gi;
-  const wireTagRe = /\[\s*(?:CREW|MEASUREUP)\s*[-_]\s*[A-Z0-9_-]*[^\]\n]*\]?/gi;
+  const fenceTagRe = /<\s*(?:\/\s*)?untrusted_external_human_data\b(?:[^>]{0,256}>|[^>\n]*)/gi;
+  const wireTagRe = /\[\s*(?:CREW|MEASUREUP)\s*[-_][^\]\n]*\]?/gi;
 
   for (let pass = 0; pass < 8; pass += 1) {
     let changed = false;
