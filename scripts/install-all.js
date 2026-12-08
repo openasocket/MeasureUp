@@ -2734,7 +2734,7 @@ function printHelp() {
       '                                    Configure SlopTimize (st) token-savings mode (default: CREW_SLOPTIMIZE_MODE or auto)',
       '  --no-sloptimize                   Disable SlopTimize (st) shell prefixing cleanly',
       '  --graph-nav[=auto|enabled|disabled]',
-      '                                    Configure RustyGraphify graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
+      '                                    Configure CrewGraph (crew-graph) graph-navigation mode (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
       '  --no-graph-nav                    Disable graph-navigation lazy-load cleanly',
       '  --antigravity-mode=<skills|agents>',
       '                                    Configure Antigravity 1x skills vs 4x custom agents mode (default: CREW_ANTIGRAVITY_MODE or skills)',

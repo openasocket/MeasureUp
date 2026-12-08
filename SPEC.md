@@ -77,7 +77,7 @@ MeasureUp/
 ├── hooks/
 │   ├── activation.js                         # Standalone silent standby default (0B until /measureup <prompt>, /measureup on, /crew on, or env opt-in)
 │   ├── lib.js                                # Level/persona normalization, atomic session state, stdin reader, tooling lazy-load & rules loader
-│   ├── tooling.js                            # Tri-state (auto|enabled|disabled) SlopTimize & RustyGraphify policy parity, O_NOFOLLOW prompts & 0B standby
+│   ├── tooling.js                            # Tri-state (auto|enabled|disabled) SlopTimize & CrewGraph policy parity, Option A ownership handoff, O_NOFOLLOW prompts & 0B standby
 │   ├── ensemble.js                           # §4.5 dynamic N-persona discovery + 13-persona CREW_PIPELINE_ORDER leader election & domain-routed banners
 │   ├── ledger.js                             # Sole-owner .measureup.json I/O, RT-GATE-01 censorship, stats/COGS/bench/compression math
 │   ├── memory.js                             # Unified $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall, Anti-Poisoning & GRPO
@@ -94,7 +94,7 @@ MeasureUp/
 │   ├── codex-config.js                       # Safe legacy Codex features.multi_agent migration via Codex app-server
 │   ├── cursor-sync.js                        # Cursor plugin/rules/agents/hooks.json sync & standalone skill pruning
 │   ├── install-all.js                        # Hardened hermetic 9-harness installer (shell:false, .cmd shim check, cache pruning, §4.5 registry)
-│   └── install-tools.js                      # Opt-in cross-platform local analytics CLI installer (duckdb, jq, uv, scipy, statsmodels; shell:false)
+│   └── install-tools.js                      # Opt-in cross-platform local analytics & code-graph CLI installer (duckdb, jq, uv, scipy, statsmodels, crew-graph; shell:false)
 ├── sparks/
 │   └── measureup-sparks.example.yaml         # Copy-ready Crew Spark (✦) starter for .crew/sparks.yaml
 ├── assets/                                   # 59 files (+ root favicon.ico = 60 total) in Ledger Light & Terminal Slate Dark for Dana & Dave
@@ -121,7 +121,7 @@ MeasureUp/
     ├── portable.test.js                      # 9-harness manifests, pitch parity, asset binary headers, forbidden tokens & §4.5 installer tests
     ├── stats-margin.test.js                  # power-srm, O'Brien-Fleming --looks, Foundry bridge, cuped, cohort, cogs, bench-audit & enclave tests
     ├── svg-xml.test.js                       # SVG well-formedness & zero-external-fetch verification
-    ├── tooling.test.js                       # SlopTimize & RustyGraphify CLI flags, hooks/tooling.js parity, lazy-load & clean opt-out tests
+    ├── tooling.test.js                       # SlopTimize & CrewGraph CLI flags, Option A ownership handoff, hooks/tooling.js parity, lazy-load & clean opt-out tests
     └── track-audit.test.js                   # Gate 1 scan-code, audit-events, HARD_BLOCK redaction, <= 8 KiB cap & .local/ artifact tests
 ```
 
@@ -304,8 +304,8 @@ MeasureUp integrates declaratively via **Crew Spark (`✦`)** in `.crew/sparks.y
    - Enforces `readOnly: true`, `enclaveAllowed: false`, `INV-16` env-var-only auth (zero embedded credentials), single-statement `SELECT` / `WITH ... SELECT` with `LIMIT <= 500` (`--check-sql`), `<= 8192`-byte default payloads wrapped in `<untrusted_external_human_data>`, and `--enclave` fail-closed blocking.
 5. **Persona `"tooling"` Discovery (`crew-persona.json`), Opt-In CLI Installer (`scripts/install-tools.js`) & `hooks/tooling.js` Parity:**
    - `crew-persona.json` declares repo-relative `"tooling"` metadata (`schemaVersion: 1`, `engine`, `trackAuditor`, `toolInstaller`, `connectorsDir`, `datasets: ["litellm-model-pricing", "cloud-pricing"]`, `foundryBuiltins: ["ab_power_srm_calc"]`).
-   - `scripts/install-tools.js` (`--check`, `--dry-run`, `--category`, `--tools`, `--platform`, `--no-sudo`, `--fail-fast`, `--json`) installs optional `core` (`duckdb`, `jq`) and `python-stats` (`uv`, `scipy`, `statsmodels`) tools only on explicit invocation with `shell: false` (zero remote pipe-to-shell) and scrubbed loader/shell env vars.
-   - `hooks/tooling.js` enforces tri-state SlopTimize/RustyGraphify parity with `0`-byte standby output, and `test/context-budget.test.js` automatically guards every context-cost, standby-zero, path-containment, `shell: false`, Chrome/CDP keychain, and zero-hardcoded-home-path invariant on `npm test`.
+   - `scripts/install-tools.js` (`--check`, `--dry-run`, `--category`, `--tools`, `--platform`, `--arch`, `--no-sudo`, `--fail-fast`, `--json`) installs optional `core` (`duckdb`, `jq`), `python-stats` (`uv`, `scipy`, `statsmodels`), and `graph` (`crew-graph` from `openasocket/crew-graph` via SHA-256-verified prebuilt release or `cargo` fallback, deferring to `crew-flashmob` when `$CREW_CONFIG_DIR/graph-owner.json` declares `owner: "crew-flashmob"`) tools only on explicit invocation with `shell: false` (zero remote pipe-to-shell) and scrubbed loader/shell env vars.
+   - `hooks/tooling.js` enforces tri-state SlopTimize/CrewGraph parity (`.crew/graph.json` -> `.propellerhead-graph/graph.json` -> `rustygraphify-out/graph.json` read-only fallback) with Option A ownership handoff and `0`-byte standby output, and `test/context-budget.test.js` automatically guards every context-cost, standby-zero, path-containment, `shell: false`, Chrome/CDP keychain, and zero-hardcoded-home-path invariant on `npm test`.
 
 ---
 

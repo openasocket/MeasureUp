@@ -138,7 +138,7 @@ MeasureUp pushes Gate 1, Gate 2, and Gate 3 verification into `$0.00/token` dete
   - Enforces `INV-16` env-var-only auth (zero embedded credentials), single-statement `SELECT`/`WITH ... SELECT` + `LIMIT <= 500` SQL guards (`--check-sql`), `<= 8 KiB` payloads fenced in `<untrusted_external_human_data>`, and `--enclave` fail-closed blocking.
 - **Persona Tooling Discovery & Local CLI Installer ([`crew-persona.json`](./crew-persona.json), [`scripts/install-tools.js`](./scripts/install-tools.js), [`hooks/tooling.js`](./hooks/tooling.js)):**
   - [`crew-persona.json`](./crew-persona.json) declares repo-relative `"tooling"` discovery metadata (`engine`, `trackAuditor`, `toolInstaller`, `connectorsDir`, `datasets`, `foundryBuiltins`) — validated by [`scripts/install-all.js`](./scripts/install-all.js) and stripped alongside `installerTargets` on drop-in registry write for Rust `#[serde(deny_unknown_fields)]` compatibility.
-  - [`scripts/install-tools.js`](./scripts/install-tools.js) (`npm run check:tools` / `npm run install:tools`) inspects or installs optional local CLIs (`duckdb`, `jq`, `uv`, `scipy`, `statsmodels`) only on explicit invocation (`--check`, `--dry-run`, `--category`, `--tools`, `--no-sudo`, `--json`) using `shell: false` and scrubbed env vars. [`hooks/tooling.js`](./hooks/tooling.js) provides shared tri-state (`auto|enabled|disabled`) SlopTimize / RustyGraphify policy resolution with 0-byte standby parity.
+  - [`scripts/install-tools.js`](./scripts/install-tools.js) (`npm run check:tools` / `npm run install:tools`) inspects or installs optional local CLIs (`duckdb`, `jq`, `uv`, `scipy`, `statsmodels`, `crew-graph`) only on explicit invocation (`--check`, `--dry-run`, `--category`, `--tools`, `--no-sudo`, `--json`) using `shell: false`, SHA-256-verified `openasocket/crew-graph` release binaries (or `cargo` fallback), scrubbed env vars, and automatic `crew-flashmob` ownership deferral. [`hooks/tooling.js`](./hooks/tooling.js) provides shared tri-state (`auto|enabled|disabled`) SlopTimize / CrewGraph policy resolution with Option A ownership handoff and 0-byte standby parity.
 
 ```bash
 # Run deterministic Gate 1, Gate 2, Gate 3 & connector checks locally ($0.00/token)
@@ -178,7 +178,7 @@ node scripts/install-all.js --harness antigravity --antigravity-mode=skills
 # Keep standalone skill mirrors on plugin-native harnesses (pruned by default to prevent duplicates)
 node scripts/install-all.js --mirror-skills
 
-# Persist SlopTimize / RustyGraphify policy to ~/.config/measureup/config.json
+# Persist SlopTimize / CrewGraph policy to ~/.config/measureup/config.json
 node scripts/install-all.js --sloptimize=auto --graph-nav=auto
 ```
 

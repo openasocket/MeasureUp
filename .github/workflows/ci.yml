@@ -91,10 +91,12 @@ jobs:
               ".github/workflows/",
               "assets/icons/",
               ".crew/flashmob/",
+              ".propellerhead-graph/",
               "rustygraphify-out/",
               ".sloptimize/",
             ];
             const forbiddenExact = new Set([
+              ".crew/graph.json",
               ".measureup.json",
               ".neckbeard.json",
               "assets/logo.png",

@@ -901,8 +901,11 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     'ordinary commands',
     'zero `st` prefixing',
     'CREW_GRAPH_NAVIGATION_MODE=disabled',
-    'command -v st rustygraphify',
-    'test -f rustygraphify-out/graph.json',
+    'command -v crew-graph st',
+    'test -f .crew/graph.json',
+    'crew-graph build --json --owner measureup --respect-owner',
+    '$CREW_CONFIG_DIR/graph-owner.json',
+    'crew-flashmob graph refresh',
     'st graph stats',
     'graph-navigation.md',
     '$CREW_GRAPH_NAVIGATION_PROMPT',
@@ -980,14 +983,27 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
       false,
       `Hardcoded local home path found in ${rel}`
     );
+    assert.equal(
+      /openasocket\/rustygraphify/i.test(content),
+      false,
+      `Private openasocket/rustygraphify URL found in ${rel}`
+    );
   }
 
-  // (c) .gitignore protects /rustygraphify-out/, /.sloptimize/, .ai-audit/, and .crew/flashmob/
+  // (c) .gitignore protects /.crew/graph.json, /.propellerhead-graph/, /rustygraphify-out/, /.sloptimize/, .ai-audit/, and .crew/flashmob/
   const gitignoreText = readText('.gitignore').replace(/\r\n/g, '\n');
   const gitignoreLines = gitignoreText
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith('#'));
+  assert.ok(
+    gitignoreLines.includes('/.crew/graph.json'),
+    '.gitignore must explicitly include /.crew/graph.json'
+  );
+  assert.ok(
+    gitignoreLines.includes('/.propellerhead-graph/'),
+    '.gitignore must explicitly include /.propellerhead-graph/'
+  );
   assert.ok(
     gitignoreLines.includes('/rustygraphify-out/'),
     '.gitignore must explicitly include /rustygraphify-out/'
@@ -1009,6 +1025,10 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
   try {
     execFileSync('git', ['init', '-q'], { cwd: tmp });
     fs.writeFileSync(path.join(tmp, '.gitignore'), gitignoreText, 'utf8');
+    fs.mkdirSync(path.join(tmp, '.crew'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.crew', 'graph.json'), '{"nodes":[]}\n', 'utf8');
+    fs.mkdirSync(path.join(tmp, '.propellerhead-graph'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.propellerhead-graph', 'graph.json'), '{"nodes":[]}\n', 'utf8');
     fs.mkdirSync(path.join(tmp, 'rustygraphify-out'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'rustygraphify-out', 'graph.json'), '{"nodes":[]}\n', 'utf8');
     fs.mkdirSync(path.join(tmp, '.sloptimize'), { recursive: true });
@@ -1019,13 +1039,25 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     fs.writeFileSync(path.join(tmp, '.crew', 'flashmob', 'audit', 'board.md'), '# board\n', 'utf8');
 
     // git check-ignore exits 0 when the paths are ignored
+    execFileSync('git', ['check-ignore', '-q', '.crew/graph.json'], { cwd: tmp });
+    execFileSync('git', ['check-ignore', '-q', '.propellerhead-graph/graph.json'], { cwd: tmp });
     execFileSync('git', ['check-ignore', '-q', 'rustygraphify-out/graph.json'], { cwd: tmp });
     execFileSync('git', ['check-ignore', '-q', '.sloptimize/state.json'], { cwd: tmp });
     execFileSync('git', ['check-ignore', '-q', '.ai-audit/manifest.json'], { cwd: tmp });
     execFileSync('git', ['check-ignore', '-q', '.crew/flashmob/audit/board.md'], { cwd: tmp });
     const status = execFileSync(
       'git',
-      ['status', '--porcelain', '--', 'rustygraphify-out', '.sloptimize', '.ai-audit', '.crew/flashmob'],
+      [
+        'status',
+        '--porcelain',
+        '--',
+        '.crew/graph.json',
+        '.propellerhead-graph',
+        'rustygraphify-out',
+        '.sloptimize',
+        '.ai-audit',
+        '.crew/flashmob',
+      ],
       {
         cwd: tmp,
         encoding: 'utf8',
@@ -1078,6 +1110,8 @@ test('package.json declares tight "files" allowlist and .github/workflows/ci.yml
     'CLAUDE.md',
     'scripts/',
     'scripts/build-assets.js',
+    '.crew/graph.json',
+    '.propellerhead-graph/',
     'rustygraphify-out/',
     '.sloptimize/',
   ];

@@ -16,11 +16,11 @@ Sole writer: `.measureup.json`; never mutate `.ai-audit/`, `.crew.json`, sibling
 
 ## Tooling & Graph Navigation (Lazy-Load)
 - **SlopTimize (`st`):** Unless `CREW_SLOPTIMIZE_MODE=disabled`, `ST_DISABLED=1`, or `command -v st` fails, prefix cmds with `st`, lazy-load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT`/`executiveModel.sloptimizePromptPath` in `$CREW_CONFIG_DIR/registry.json`) as needed; else ordinary commands, zero `st` prefixing.
-- **Graph Nav:** Cross-file only (skip non-code/single-file/unconfigured repos or `CREW_GRAPH_NAVIGATION_MODE=disabled`): check `command -v st rustygraphify` & `test -f rustygraphify-out/graph.json` or `st graph stats`; only if active, lazy-load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT`/`executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json`), else skip cleanly.
+- **Graph Nav:** Cross-file only (skip non-code/single-file/unconfigured repos or `CREW_GRAPH_NAVIGATION_MODE=disabled`): `command -v crew-graph st` & `test -f .crew/graph.json` (`st graph stats`/ro fallback; solo `crew-graph build --json --owner measureup --respect-owner`; `$CREW_CONFIG_DIR/graph-owner.json`=`crew-flashmob`->ro, `crew-flashmob graph refresh`); only if active, lazy-load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT`/`executiveModel.graphNavigationPromptPath`), else skip cleanly.
 
 ## Levels & Personas
 /measureup (/delta): standby default; on|lite|full|paranoid|off (active: full), /crew on; dana/dave. **Crew Spark (`✦`)**: `.crew/sparks.yaml`, `crew spark` (`.maestro/cue.yaml` fallback). Skills: `/measureup-{track,experiment,economics,report,memory}`. Peers: headhoncho, rainmaker, propellerhead, neckbeard, hipster, edgelord, infrasmith, storyteller, cloutchaser, userchamp, redline, dealmaker.
 
 ## Git Commits & Releases
-- **Commits:** Clear subject + concise bulleted body (changes + verification; no bare 1-line commits) + single-line `Crew:` trailer (`Crew: MeasureUp [(<short-skill>)] <https://thecrewis.here/measureup>`, or `plan.gitTrailer` in FlashMob; strip `measureup-`, combine peers via `https://thecrewis.here`). Skip trailer only if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`.
-- **Releases:** Always pass explicit Markdown `--notes`/`--notes-file` (`## What's Changed`, highlights, commits, verification, `**Full Changelog**` compare link); never bare `--generate-notes`.
+- **Commits:** Subject + bulleted body (changes + verification) + 1-line `Crew:` trailer (`Crew: MeasureUp [(<short-skill>)] <https://thecrewis.here/measureup>` or FlashMob `plan.gitTrailer`; strip `measureup-`, multi-peer `https://thecrewis.here`); skip only if `CREW_GIT_TRAILERS=0`/`"gitTrailers": false`.
+- **Releases:** Explicit Markdown `--notes`/`--notes-file` (`## What's Changed`, highlights, commits, verification, `**Full Changelog**`); never bare `--generate-notes`.

@@ -138,6 +138,7 @@ const SKIP_DIRS = Object.freeze(
     '__pycache__',
     '.venv',
     'venv',
+    '.propellerhead-graph',
     'rustygraphify-out',
   ])
 );

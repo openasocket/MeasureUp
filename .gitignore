@@ -8,6 +8,8 @@ node_modules/
 worktrees/
 dist/
 coverage/
+/.crew/graph.json
+/.propellerhead-graph/
 /rustygraphify-out/
 /.sloptimize/
 .maestro/

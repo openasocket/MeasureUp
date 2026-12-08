@@ -36,7 +36,7 @@ measureup-sync
 | `--antigravity-skills` | Shorthand for `--antigravity-mode=skills` (default `1x` quota mode). Moves installed `agents/` to `agents.disabled/`, updates installed `plugin.json` / `.cursor-plugin/plugin.json` so no dangling `"agents"` entry remains, and writes a fenced rule block in `~/.gemini/GEMINI.md`. |
 | `--antigravity-agents` | Shorthand for `--antigravity-mode=agents` (reversible `4x` rollback). Restores `agents.disabled/` back to `agents/`, restores manifest `"agents"` references, and removes the fenced rule block from `~/.gemini/GEMINI.md`. |
 | `--sloptimize[=auto\|enabled\|disabled]` / `--no-sloptimize` | Persist SlopTimize (`st`) token-savings policy to `$XDG_CONFIG_HOME/measureup/config.json` (default `~/.config/measureup/config.json`). |
-| `--graph-nav[=auto\|enabled\|disabled]` / `--no-graph-nav` | Persist RustyGraphify graph-navigation policy to `$XDG_CONFIG_HOME/measureup/config.json` (default `~/.config/measureup/config.json`). |
+| `--graph-nav[=auto\|enabled\|disabled]` / `--no-graph-nav` | Persist CrewGraph (`crew-graph`) graph-navigation policy to `$XDG_CONFIG_HOME/measureup/config.json` (default `~/.config/measureup/config.json`). |
 | `-h`, `--help` | Print installer usage and exit. |
 
 Examples:
@@ -200,17 +200,21 @@ node scripts/install-tools.js --category core
 # Install isolated Python stats stack (uv, scipy, statsmodels) without sudo
 node scripts/install-tools.js --category python-stats --no-sudo
 
+# Install standalone 25-language code-graph binary (openasocket/crew-graph; defers to crew-flashmob if installed)
+node scripts/install-tools.js --category graph
+
 # Target specific tool IDs
-node scripts/install-tools.js --tools duckdb,jq
+node scripts/install-tools.js --tools duckdb,jq,crew-graph
 ```
 
 | Flag | Description |
 | :--- | :--- |
 | `--check`, `--list` | Report installed vs. missing tool status without installing. |
 | `--dry-run` | Preview the exact OS install plan without mutating disk. |
-| `--category <csv>` | Filter tool catalog by category: `core` (`duckdb`, `jq`), `python-stats` (`uv`, `scipy`, `statsmodels` in an isolated `uv` venv), or `all`. |
-| `--tools <csv>` | Select specific tool IDs (`duckdb`, `jq`, `uv`, `scipy`, `statsmodels`). |
+| `--category <csv>` | Filter tool catalog by category: `core` (`duckdb`, `jq`), `python-stats` (`uv`, `scipy`, `statsmodels` in an isolated `uv` venv), `graph` (`crew-graph` from `https://github.com/openasocket/crew-graph` via SHA-256-verified prebuilt release or `cargo` fallback), or `all`. |
+| `--tools <csv>` | Select specific tool IDs (`duckdb`, `jq`, `uv`, `scipy`, `statsmodels`, `crew-graph`). |
 | `--platform <darwin\|linux\|win32>` | Override OS target for inspection or `--dry-run` planning. |
+| `--arch <arm64\|x64>` | Override CPU architecture for `crew-graph` prebuilt release inspection or `--dry-run` planning. |
 | `--no-sudo` | Skip Linux root package managers and restrict to user-space installers only. |
 | `--fail-fast` | Abort immediately on the first failed tool installation. |
 | `--json` | Emit compact machine-readable JSON summary (`<= 8 KiB`). |
@@ -249,7 +253,7 @@ node connectors/mcp-templates.js --check-sql "SELECT cohort_day, COUNT(*) FROM e
 
 ### Tooling Policy Parity (`hooks/tooling.js`)
 
-[`hooks/tooling.js`](hooks/tooling.js) provides shared tri-state (`auto | enabled | disabled`) policy resolution for SlopTimize (`st`) and RustyGraphify (`rustygraphify`), bounded `O_NOFOLLOW` prompt lazy-loading (`sloptimize.md`, `graph-navigation.md`), PATH binary validation, and `$XDG_CONFIG_HOME/measureup/config.json` persistence — while guaranteeing `0`-byte hook output during standalone standby sessions.
+[`hooks/tooling.js`](hooks/tooling.js) provides shared tri-state (`auto | enabled | disabled`) policy resolution for SlopTimize (`st`) and CrewGraph (`crew-graph`, with read-only legacy `.propellerhead-graph/graph.json` and `rustygraphify-out/graph.json` fallbacks), Option A solo-to-CrewFlashMob graph ownership deferral via `$CREW_CONFIG_DIR/graph-owner.json`, bounded `O_NOFOLLOW` prompt lazy-loading (`sloptimize.md`, `graph-navigation.md`), PATH binary validation, and `$XDG_CONFIG_HOME/measureup/config.json` persistence — while guaranteeing `0`-byte hook output during standalone standby sessions.
 
 ## Activation & Standby Behavior
 
@@ -282,7 +286,7 @@ In standalone sessions, MeasureUp starts in **silent standby** (zero context byt
 | `CREW_ENABLED` / `CREW_EAGER_LOAD` | `0` | Set `CREW_ENABLED=1` for relevance-gated Crew mode on startup, or `CREW_EAGER_LOAD=1` for upfront loading. |
 | `CREW_SLOPTIMIZE_MODE` | `auto` | Tri-state SlopTimize (`st`) policy (`auto`, `enabled`, `disabled`). |
 | `CREW_SLOPTIMIZE_PROMPT` | unset | Path to lazy-loaded `sloptimize.md` prompt instructions when SlopTimize is active. |
-| `CREW_GRAPH_NAVIGATION_MODE` | `auto` | Tri-state RustyGraphify graph-navigation policy (`auto`, `enabled`, `disabled`). |
+| `CREW_GRAPH_NAVIGATION_MODE` | `auto` | Tri-state CrewGraph (`crew-graph`) graph-navigation policy (`auto`, `enabled`, `disabled`). |
 | `CREW_GRAPH_NAVIGATION_PROMPT` | unset | Path to lazy-loaded `graph-navigation.md` prompt instructions when Graph Navigation is active. |
 | `ST_DISABLED` | unset | Set to `1` to disable SlopTimize (`st`) command prefixing cleanly. |
 | `SLOP_SERVER_URL` | unset | Optional SlopTimize server endpoint checked when resolving remote graph/tooling availability. |
