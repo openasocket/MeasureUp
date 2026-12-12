@@ -559,3 +559,127 @@ test('Guardrail 7: zero hardcoded local home directory prefixes across tracked .
 
   assert.ok(scannedCount > 20, `Expected >20 tracked files scanned, got ${scannedCount}`);
 });
+
+// ---------------------------------------------------------------------------
+// 8. CrewFlashMob v0.8.8 turn-cap floor & zero soft tool-call caps guardrail
+// ---------------------------------------------------------------------------
+
+const CREWFLASHMOB_PRIMARY_TURN_FLOOR = 500;
+const CREWFLASHMOB_READONLY_TURN_FLOOR = 350;
+
+const SOFT_TOOL_CALL_CAP_RE =
+  /(?:at\s+most|no\s+more\s+than|maximum\s+of|cap(?:ped)?\s+at|limit(?:ed)?\s+to)\s+\d+\s+(?:tool[\s-]*calls?|agent[\s-]*turns?|turns?)\b/i;
+
+function checkAgentTurnCap(markdown, relPath) {
+  const fm = parseFrontmatter(markdown, relPath);
+  const matches = [...fm.matchAll(/^[ \t]*(maxTurns|max_turns)\s*:\s*([^\r\n#]+)/gm)];
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      relPath,
+      reason: `${relPath} frontmatter missing maxTurns / max_turns`,
+    };
+  }
+
+  const isReadOnlyAgent = /^permissionMode\s*:\s*plan\s*$/m.test(fm);
+  const requiredFloor = isReadOnlyAgent
+    ? CREWFLASHMOB_READONLY_TURN_FLOOR
+    : CREWFLASHMOB_PRIMARY_TURN_FLOOR;
+
+  const parsedValues = [];
+  for (const match of matches) {
+    const raw = match[2].trim();
+    if (!/^\d+$/.test(raw)) {
+      return {
+        ok: false,
+        relPath,
+        reason: `${relPath} has non-integer ${match[1]} value: "${raw}"`,
+      };
+    }
+    const value = Number.parseInt(raw, 10);
+    parsedValues.push({ key: match[1], value });
+    if (value < requiredFloor) {
+      return {
+        ok: false,
+        relPath,
+        value,
+        requiredFloor,
+        reason: `${relPath} ${match[1]}=${value} is below CrewFlashMob v0.8.8 floor (${requiredFloor})`,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    relPath,
+    requiredFloor,
+    values: parsedValues,
+  };
+}
+
+test('Guardrail 8: agents/*.md turn caps meet CrewFlashMob v0.8.8 floors (>= 500 primary/worker, >= 350 read-only auditor/verifier/reviewer) and zero soft tool-call caps exist', () => {
+  const agentFiles = listFilesRecursive(path.join(ROOT, 'agents')).filter((f) => f.endsWith('.md'));
+  assert.ok(agentFiles.length >= 2, `Expected at least 2 agent definitions under agents/, found ${agentFiles.length}`);
+
+  for (const fullPath of agentFiles) {
+    const rel = path.relative(ROOT, fullPath);
+    assert.equal(fs.lstatSync(fullPath).isSymbolicLink(), false, `${rel} must not be a symlink`);
+    const content = fs.readFileSync(fullPath, 'utf8');
+    const result = checkAgentTurnCap(content, rel);
+    assert.equal(result.ok, true, result.reason);
+  }
+
+  const briefTargets = [
+    ...agentFiles,
+    ...listFilesRecursive(path.join(ROOT, 'skills')).filter((f) => f.endsWith('.md')),
+    ...listFilesRecursive(path.join(ROOT, 'rules')).filter((f) => /\.(?:md|mdc)$/i.test(f)),
+    path.join(ROOT, 'AGENTS.md'),
+  ];
+  for (const fullPath of briefTargets) {
+    const rel = path.relative(ROOT, fullPath);
+    const content = fs.readFileSync(fullPath, 'utf8');
+    const softCapMatch = content.match(SOFT_TOOL_CALL_CAP_RE);
+    assert.equal(
+      softCapMatch,
+      null,
+      `${rel} contains a forbidden soft tool-call/turn cap: "${softCapMatch ? softCapMatch[0] : ''}"`
+    );
+  }
+
+  // Prove detectors are non-vacuous against synthetic fixtures
+  const lowPrimary = checkAgentTurnCap('---\nname: measureup\nmaxTurns: 350\n---\n', 'agents/measureup.md');
+  assert.equal(lowPrimary.ok, false);
+  assert.equal(lowPrimary.requiredFloor, CREWFLASHMOB_PRIMARY_TURN_FLOOR);
+
+  const okPrimary = checkAgentTurnCap('---\nname: measureup\nmaxTurns: 500\n---\n', 'agents/measureup.md');
+  assert.equal(okPrimary.ok, true);
+  assert.equal(okPrimary.requiredFloor, CREWFLASHMOB_PRIMARY_TURN_FLOOR);
+
+  const lowAuditor = checkAgentTurnCap(
+    '---\nname: measureup-auditor\npermissionMode: plan\nmax_turns: 250\n---\n',
+    'agents/measureup-auditor.md'
+  );
+  assert.equal(lowAuditor.ok, false);
+  assert.equal(lowAuditor.requiredFloor, CREWFLASHMOB_READONLY_TURN_FLOOR);
+
+  const lowVerifier = checkAgentTurnCap(
+    '---\nname: measureup-verifier\npermissionMode: plan\nmaxTurns: 349\n---\n',
+    'agents/measureup-verifier.md'
+  );
+  assert.equal(lowVerifier.ok, false);
+  assert.equal(lowVerifier.requiredFloor, CREWFLASHMOB_READONLY_TURN_FLOOR);
+
+  const okVerifier = checkAgentTurnCap(
+    '---\nname: measureup-verifier\npermissionMode: plan\nmaxTurns: 350\n---\n',
+    'agents/measureup-verifier.md'
+  );
+  assert.equal(okVerifier.ok, true);
+
+  const okAuditorHardMax = checkAgentTurnCap(
+    '---\nname: measureup-auditor\npermissionMode: plan\nmaxTurns: 500\n---\n',
+    'agents/measureup-auditor.md'
+  );
+  assert.equal(okAuditorHardMax.ok, true);
+
+  assert.equal(SOFT_TOOL_CALL_CAP_RE.test('Keep audits fast: use at most 20 tool calls.'), true);
+});

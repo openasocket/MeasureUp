@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.2.2%20%C2%B7%20AGPL--3.0-16a34a?style=flat-square&labelColor=0f172a" alt="v0.2.2 · AGPL-3.0">
+  <img src="https://img.shields.io/badge/version-v0.2.3%20%C2%B7%20AGPL--3.0-16a34a?style=flat-square&labelColor=0f172a" alt="v0.2.3 · AGPL-3.0">
   <img src="https://img.shields.io/badge/harnesses-9-0284c7?style=flat-square&labelColor=0f172a" alt="9 AI coding harnesses">
   <img src="https://img.shields.io/badge/dependencies-0%20runtime%20%2F%200%20dev-0f766e?style=flat-square&labelColor=0f172a" alt="Zero Dependencies">
   <img src="https://img.shields.io/badge/gates-Instrumented--Clean%20%C2%B7%20Statistically--Honest%20%C2%B7%20Margin--Positive-0f766e?style=flat-square&labelColor=0f172a" alt="3 Gates: Instrumented-Clean, Statistically-Honest, Margin-Positive">
@@ -98,7 +98,7 @@ In standalone hook-driven sessions (`Claude Code`, `Cursor`, etc.), [`hooks/acti
 
 ## Included Skills, Slash Commands & Modes
 
-MeasureUp ships **6 skills** plus **2 native subagents** ([`agents/measureup.md`](./agents/measureup.md) in `writer` mode as sole `.measureup.json` owner, and [`agents/measureup-auditor.md`](./agents/measureup-auditor.md) in `read-only` mode):
+MeasureUp ships **6 skills** plus **2 native subagents** ([`agents/measureup.md`](./agents/measureup.md) in `writer` mode as sole `.measureup.json` owner, and [`agents/measureup-auditor.md`](./agents/measureup-auditor.md) in `read-only` mode; both aligned to CrewFlashMob v0.8.8's `hardMax=500` ceiling with `maxTurns: 500` so static frontmatter never truncates large builds or audits):
 
 | Skill | Mode | Primary Focus |
 | :--- | :--- | :--- |
@@ -253,7 +253,7 @@ Cost/Margin: margin=83.97% (floor 70.0%), $/Ship=$0.42, VV/$=2.34, localControlP
 ## Verification, Testing & Safety Guarantees
 
 - **Zero-Dependency Test Suite:** Run `npm test` (`node --test test/*.test.js`) to execute **116 tests across 15 test files** using only Node.js `>= 18` built-ins (zero runtime or dev dependencies), covering hooks, memory, hardening, local engines ([`test/stats-margin.test.js`](./test/stats-margin.test.js), [`test/track-audit.test.js`](./test/track-audit.test.js)), MCP connectors ([`test/mcp-connectors.test.js`](./test/mcp-connectors.test.js)), local CLI installer ([`test/install-tools.test.js`](./test/install-tools.test.js)), and automated context-budget/standby-zero/safety guardrails ([`test/context-budget.test.js`](./test/context-budget.test.js)).
-- **Context-Budget & Standby-Zero Guardrails ([`test/context-budget.test.js`](./test/context-budget.test.js)):** Automatically enforces single-line `description <= 140` UTF-8 bytes and `disable-model-invocation: true` across all `skills/*/SKILL.md` (with sibling `agents/openai.yaml` `allow_implicit_invocation: false`), strict `<= 24 KiB` file caps and zero inline dataset blobs across `skills/`, `agents/`, `rules/`, and `AGENTS.md`, `0`-byte standby hook output, repo-relative `crew-persona.json` `"tooling"` validation, `shell: false` env-scrubbed tool installation, and zero hardcoded local home directory paths.
+- **Context-Budget & Standby-Zero Guardrails ([`test/context-budget.test.js`](./test/context-budget.test.js)):** Automatically enforces single-line `description <= 140` UTF-8 bytes and `disable-model-invocation: true` across all `skills/*/SKILL.md` (with sibling `agents/openai.yaml` `allow_implicit_invocation: false`), strict `<= 24 KiB` file caps and zero inline dataset blobs across `skills/`, `agents/`, `rules/`, and `AGENTS.md`, `0`-byte standby hook output, repo-relative `crew-persona.json` `"tooling"` validation, `shell: false` env-scrubbed tool installation, zero hardcoded local home directory paths, and CrewFlashMob v0.8.8 turn-cap floors (`hardMax=500`: `maxTurns >= 500` for primary/worker agents, `>= 350` for read-only auditors/verifiers/reviewers, zero soft tool-call caps).
 - **Cross-Platform CI & Pack Verification ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)):** Runs `npm test`, installer `--dry-run --json` 9-harness smoke checks, and `npm pack --dry-run --json` allowlist verification across **5 jobs** (**Ubuntu, macOS, and Windows on Node 22**, plus **Ubuntu on Node 18 and 20**).
 - **Filesystem Hardening ([`lib/fs-safe.js`](./lib/fs-safe.js)):** Enforces `O_NOFOLLOW` bounded reads, ancestor and tree symlink rejection (`assertNoAncestorSymlinks`, `assertNoSymlinksInTree`), plain-object JSON checks, and atomic sibling-temp writes (`O_CREAT | O_EXCL | O_NOFOLLOW` + rename).
 - **Installer Hardening ([`scripts/install-all.js`](./scripts/install-all.js), [`scripts/install-tools.js`](./scripts/install-tools.js), [`hooks/tooling.js`](./hooks/tooling.js)):** Strictly `shell: false` everywhere with scrubbed child env vars (zero `curl | sh` / `wget | sh`), `RT-GATE-10` `.cmd` shim resolution with `realpathSync` containment (rejecting `.ps1`, control chars, metacharacters, and trailing dots/spaces), strict TOML mergers (`mergeGrokEnabledPluginsToml` + Codex `config.toml`), superseded cache pruning, per-harness failure isolation (`runHarnessIsolated`), and tri-state tooling policy parity via [`hooks/tooling.js`](./hooks/tooling.js).

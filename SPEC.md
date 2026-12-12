@@ -24,7 +24,7 @@ MeasureUp/
 ├── README.md                                 # Product documentation, Dual Adaptive visual kit, 3 Gates, 9-harness install guide
 ├── LICENSE                                   # GNU AGPL-3.0-only (commercial dual-licensing via https://thecrewis.here)
 ├── crew-persona.json                         # §4.5 self-describing Crew Universe persona manifest (version parity + repo-relative "tooling" discovery)
-├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.2.2", bin: measureup-sync)
+├── package.json                              # Zero-dependency Node manifest ("name": "measureup", "version": "0.2.3", bin: measureup-sync)
 ├── plugin.json                               # Root universal plugin manifest (NO hooks key; skills: "./skills", agents: "./agents")
 ├── gemini-extension.json                     # Gemini CLI manifest (contextFileName: "AGENTS.md")
 ├── favicon.ico                               # Multi-resolution root favicon (Delta Dana default)
@@ -58,8 +58,8 @@ MeasureUp/
 ├── rules/
 │   └── measureup.mdc                         # Cursor lazy-loaded MDC rule (alwaysApply: false)
 ├── agents/
-│   ├── measureup.md                          # Full operator subagent (Delta Dana / Delta Dave, sole writer of .measureup.json)
-│   └── measureup-auditor.md                  # Read-only tracking, experiment, COGS, crew-bench & compression auditor subagent
+│   ├── measureup.md                          # Full operator subagent (Delta Dana / Delta Dave, sole writer of .measureup.json, maxTurns: 500)
+│   └── measureup-auditor.md                  # Read-only tracking, experiment, COGS, crew-bench & compression auditor subagent (maxTurns: 500)
 ├── skills/
 │   ├── measureup/{SKILL.md,agents/openai.yaml}            # Core Grounded Candor, 4-step Pre-Ship Evidence Ladder & 3 Gates (body === AGENTS.md)
 │   ├── measureup-track/{SKILL.md,agents/openai.yaml}      # Branch 1: Event Instrumentation, Schema Taxonomy & Tracking Hygiene
@@ -305,7 +305,7 @@ MeasureUp integrates declaratively via **Crew Spark (`✦`)** in `.crew/sparks.y
 5. **Persona `"tooling"` Discovery (`crew-persona.json`), Opt-In CLI Installer (`scripts/install-tools.js`) & `hooks/tooling.js` Parity:**
    - `crew-persona.json` declares repo-relative `"tooling"` metadata (`schemaVersion: 1`, `engine`, `trackAuditor`, `toolInstaller`, `connectorsDir`, `datasets: ["litellm-model-pricing", "cloud-pricing"]`, `foundryBuiltins: ["ab_power_srm_calc"]`).
    - `scripts/install-tools.js` (`--check`, `--dry-run`, `--category`, `--tools`, `--platform`, `--arch`, `--no-sudo`, `--fail-fast`, `--json`) installs optional `core` (`duckdb`, `jq`), `python-stats` (`uv`, `scipy`, `statsmodels`), and `graph` (`crew-graph` from `openasocket/crew-graph` via SHA-256-verified prebuilt release or `cargo` fallback, deferring to `crew-flashmob` when `$CREW_CONFIG_DIR/graph-owner.json` declares `owner: "crew-flashmob"`) tools only on explicit invocation with `shell: false` (zero remote pipe-to-shell) and scrubbed loader/shell env vars.
-   - `hooks/tooling.js` enforces tri-state SlopTimize/CrewGraph parity (`.crew/graph.json` -> `.propellerhead-graph/graph.json` -> `rustygraphify-out/graph.json` read-only fallback) with Option A ownership handoff and `0`-byte standby output, and `test/context-budget.test.js` automatically guards every context-cost, standby-zero, path-containment, `shell: false`, Chrome/CDP keychain, and zero-hardcoded-home-path invariant on `npm test`.
+   - `hooks/tooling.js` enforces tri-state SlopTimize/CrewGraph parity (`.crew/graph.json` -> `.propellerhead-graph/graph.json` -> `rustygraphify-out/graph.json` read-only fallback) with Option A ownership handoff and `0`-byte standby output, and `test/context-budget.test.js` automatically guards every context-cost, standby-zero, path-containment, `shell: false`, Chrome/CDP keychain, zero-hardcoded-home-path, and CrewFlashMob v0.8.8 turn-cap floor (`hardMax=500`: `maxTurns >= 500` primary/worker, `>= 350` read-only auditor/verifier/reviewer, zero soft tool-call caps) invariant on `npm test`.
 
 ---
 
