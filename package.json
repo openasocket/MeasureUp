@@ -1,6 +1,6 @@
 {
   "name": "measureup",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Clean event instrumentation, statistically honest experiments, and margin-positive LLM/cloud unit economics that kill vanity metrics and prove Verified Value.",
   "license": "AGPL-3.0-only",
@@ -55,6 +55,9 @@
     "assets": "node scripts/build-assets.js",
     "check:tools": "node scripts/install-tools.js --check",
     "install:tools": "node scripts/install-tools.js",
+    "update:status": "node lib/auto-update.js status",
+    "update:check": "node lib/auto-update.js check",
+    "update:config": "node lib/auto-update.js config",
     "engine:stats-margin": "node engine/stats-margin.js",
     "engine:track-audit": "node engine/track-audit.js",
     "connectors:validate": "node connectors/mcp-templates.js --list --json"

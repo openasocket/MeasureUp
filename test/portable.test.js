@@ -148,6 +148,7 @@ test('SPEC.md repository layout & binary/SVG integrity across all 44 vendored br
     '.github/workflows/ci.yml',
     '.grok-plugin/marketplace.json',
     '.opencode/plugins/measureup.mjs',
+    'lib/auto-update.js',
     'lib/fs-safe.js',
     'pi-extension/package.json',
     'pi-extension/index.js',

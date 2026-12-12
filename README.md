@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.2.3%20%C2%B7%20AGPL--3.0-16a34a?style=flat-square&labelColor=0f172a" alt="v0.2.3 · AGPL-3.0">
+  <img src="https://img.shields.io/badge/version-v0.2.4%20%C2%B7%20AGPL--3.0-16a34a?style=flat-square&labelColor=0f172a" alt="v0.2.4 · AGPL-3.0">
   <img src="https://img.shields.io/badge/harnesses-9-0284c7?style=flat-square&labelColor=0f172a" alt="9 AI coding harnesses">
   <img src="https://img.shields.io/badge/dependencies-0%20runtime%20%2F%200%20dev-0f766e?style=flat-square&labelColor=0f172a" alt="Zero Dependencies">
   <img src="https://img.shields.io/badge/gates-Instrumented--Clean%20%C2%B7%20Statistically--Honest%20%C2%B7%20Margin--Positive-0f766e?style=flat-square&labelColor=0f172a" alt="3 Gates: Instrumented-Clean, Statistically-Honest, Margin-Positive">

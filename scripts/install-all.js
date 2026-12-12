@@ -175,7 +175,7 @@ function assertSafePluginId(value, context = 'pluginId') {
   return value;
 }
 
-function assertSafeVersion(value, fallback = '0.2.3') {
+function assertSafeVersion(value, fallback = '0.2.4') {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw || !SAFE_VERSION_RE.test(raw) || raw.includes('..') || raw.includes('/') || raw.includes('\\')) {
     return fallback;
@@ -190,9 +190,9 @@ function readCurrentVersion(rootDir = ROOT) {
       MAX_DESCRIPTOR_BYTES,
       'package.json'
     );
-    return assertSafeVersion(pkg.version, '0.2.3');
+    return assertSafeVersion(pkg.version, '0.2.4');
   } catch {
-    return '0.2.3';
+    return '0.2.4';
   }
 }
 
@@ -1812,14 +1812,14 @@ function pruneSupersededCacheVersions(homeOrOptions, versionArg, extraOpts = {})
   if (homeOrOptions && typeof homeOrOptions === 'object') {
     env = homeOrOptions.env || process.env;
     home = homeOrOptions.home || getHomeDir(env);
-    version = assertSafeVersion(homeOrOptions.version || readCurrentVersion(), '0.2.3');
+    version = assertSafeVersion(homeOrOptions.version || readCurrentVersion(), '0.2.4');
     dryRun = Boolean(homeOrOptions.dryRun);
     pluginId = assertSafePluginId(homeOrOptions.pluginId || PLUGIN_ID, 'pluginId');
     rawHarnesses = homeOrOptions.harnesses ?? (homeOrOptions.harness ? [homeOrOptions.harness] : null);
   } else {
     env = (extraOpts && extraOpts.env) || process.env;
     home = homeOrOptions || getHomeDir(env);
-    version = assertSafeVersion(versionArg || readCurrentVersion(), '0.2.3');
+    version = assertSafeVersion(versionArg || readCurrentVersion(), '0.2.4');
     dryRun = Boolean(extraOpts && extraOpts.dryRun);
     pluginId = assertSafePluginId((extraOpts && extraOpts.pluginId) || PLUGIN_ID, 'pluginId');
     rawHarnesses =

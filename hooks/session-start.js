@@ -21,9 +21,18 @@ const {
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const { selectMemoriesForTurn, DEFAULT_INJECTION_TOKEN_BUDGET } = require('./memory');
+const { maybeSpawnBackgroundUpdateCheck } = require('../lib/auto-update');
 
 (async () => {
   const input = await readInput();
+  try {
+    maybeSpawnBackgroundUpdateCheck({
+      env: process.env,
+      harness: input.harness || null,
+    });
+  } catch {
+    // Best-effort zero-stdout <1 ms daily solo auto-update trigger
+  }
   const _sid = input.session_id || input.sessionId || '';
   const _cwd0 = input.cwd || process.cwd();
   const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
