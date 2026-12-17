@@ -944,6 +944,35 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     `AGENTS.md Tooling & Graph Navigation section has ${sectionLines.length} lines (> 4-line cap)`
   );
 
+  // Verify standalone Micro-Spark hook (<= 480 B) in both skills/measureup/SKILL.md and AGENTS.md
+  const microSparkTokens = [
+    'CREW_MICROSPARK!=off/0/false',
+    'CREW_MICROSPARK_STANDALONE!=0/false',
+    '$CREW_CONFIG_DIR/microspark.json',
+    'crew-flashmob microspark persona-contract|toggle --persona measureup',
+    '0-tok',
+    'experiment design',
+    'telemetry/KPI framing',
+    'A/B hypothesis testing',
+    'W1/2',
+    'zero-tool',
+    '1-day falsifiable experiment/leading metric?',
+    'SPARK_HYPOTHESIS | id=SPK-## | breaks=A#|none | target= | hypothesis= | check=',
+  ];
+  for (const rel of ['AGENTS.md', 'skills/measureup/SKILL.md']) {
+    const text = readText(rel).replace(/\r\n/g, '\n');
+    const bulletLine = text.split('\n').find((line) => line.startsWith('- **Micro-Spark:**'));
+    assert.ok(bulletLine, `${rel} missing standalone - **Micro-Spark:** bullet`);
+    const bulletBytes = Buffer.byteLength(bulletLine, 'utf8');
+    assert.ok(
+      bulletBytes <= 480,
+      `${rel} Micro-Spark bullet is ${bulletBytes} UTF-8 bytes (> 480 B cap)`
+    );
+    for (const token of microSparkTokens) {
+      assert.ok(bulletLine.includes(token), `${rel} Micro-Spark bullet missing required token: ${token}`);
+    }
+  }
+
   // (b) Zero eager full-guide prompt bloat & zero hardcoded local home paths across committed instruction files
   const eagerBloatPatterns = [
     'Crew Graph Navigation (On-Demand Tool Guide)',
