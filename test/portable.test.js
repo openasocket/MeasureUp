@@ -902,17 +902,16 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     'ordinary commands',
     'zero `st` prefixing',
     'CREW_GRAPH_NAVIGATION_MODE=disabled',
-    'command -v crew-graph st',
-    'test -f .crew/graph.json',
+    'command -v crew-graph',
+    '.crew/graph.json',
+    'crew-flashmob graph build',
     'crew-graph build --json --owner measureup --respect-owner',
     '$CREW_CONFIG_DIR/graph-owner.json',
-    'crew-flashmob graph refresh',
-    'st graph stats',
     'graph-navigation.md',
     '$CREW_GRAPH_NAVIGATION_PROMPT',
     'executiveModel.graphNavigationPromptPath',
     '$CREW_CONFIG_DIR/registry.json',
-    'skip cleanly',
+    'GRAPH-ABSENT: reason=<...>',
   ];
 
   for (const rel of ['AGENTS.md', 'skills/measureup/SKILL.md', 'skills/measureup-track/SKILL.md']) {
@@ -922,13 +921,25 @@ test('SlopTimize & Graph navigation standalone lazy-load contract: env validatio
     }
     assert.match(
       text,
-      /skip\s+non-code\/single-file\/unconfigured\s+repos/i,
-      `${rel} missing explicit skip-on-non-code/unconfigured-repo rule`
+      /skip\s+non-code\/single-file\/literal-grep/i,
+      `${rel} missing explicit skip-on-non-code/single-file/literal-grep rule`
     );
     assert.match(
       text,
       /only\s+(?:if|when)\s+active/i,
       `${rel} missing conditional active-only lazy-load gate`
+    );
+    // Regression guard: never AND `command -v crew-graph` with `test -f .crew/graph.json`
+    // or treat missing `.crew/graph.json` as an unconfigured repo that skips bootstrapping.
+    assert.equal(
+      /test\s+-f\s+\.crew\/graph\.json/i.test(text),
+      false,
+      `${rel} must not gate crew-graph bootstrap behind self-defeating "test -f .crew/graph.json"`
+    );
+    assert.equal(
+      /unconfigured\s+repos/i.test(text),
+      false,
+      `${rel} must not skip missing .crew/graph.json as "unconfigured repos"`
     );
   }
 

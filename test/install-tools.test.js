@@ -819,3 +819,161 @@ test('Option A crew-graph: solo SHA-256 release download + cargo fallback & Crew
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 6. CrewFlashMob 1a63a3d parity: MIN_CREW_GRAPH_VERSION, --upgrade & --enclave
+// ---------------------------------------------------------------------------
+
+test('crew-graph offline MIN_CREW_GRAPH_VERSION=0.4.0 check, --upgrade (cargo --force / flashmob hint) & --enclave hard-block', async () => {
+  assert.equal(installTools.MIN_CREW_GRAPH_VERSION, '0.4.0');
+  assert.equal(installTools.TOOL_CATALOG['crew-graph'].minVersion, '0.4.0');
+  assert.equal(installTools.parseCrewGraphVersion('crew-graph 0.3.2\n'), '0.3.2');
+  assert.equal(installTools.parseCrewGraphVersion('crew-graph v0.4.0 (abc123)\n'), '0.4.0');
+  assert.equal(installTools.compareSemver('0.3.9', '0.4.0'), -1);
+  assert.equal(installTools.compareSemver('0.4.0', '0.4.0'), 0);
+  assert.equal(installTools.compareSemver('0.4.1', '0.4.0'), 1);
+
+  const parsedFlags = installTools.parseCliArgs(['--upgrade', '--enclave', '--check', '--json']);
+  assert.equal(parsedFlags.upgrade, true);
+  assert.equal(parsedFlags.enclave, true);
+  assert.equal(parsedFlags.checkOnly, true);
+  assert.equal(parsedFlags.json, true);
+
+  const tmp = makeTempDir('mu-install-version-enclave-');
+  try {
+    const binDir = path.join(tmp, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const fakeBin = path.join(binDir, process.platform === 'win32' ? 'crew-graph.cmd' : 'crew-graph');
+    fs.writeFileSync(
+      fakeBin,
+      process.platform === 'win32'
+        ? '@ECHO off\r\necho crew-graph 0.3.2\r\n'
+        : '#!/bin/sh\necho "crew-graph 0.3.2"\n',
+      { encoding: 'utf8', mode: 0o755 }
+    );
+    if (process.platform !== 'win32') fs.chmodSync(fakeBin, 0o755);
+
+    const soloEnv = makeIsolatedCliEnv(tmp, { PATH: binDir });
+
+    // 1. Offline version probe flags v0.3.2 as outdated (< 0.4.0) with upgrade hint
+    const outdatedPlan = installTools.buildInstallPlan({
+      platform: 'darwin',
+      arch: 'arm64',
+      tools: ['crew-graph'],
+      env: soloEnv,
+      includeDefaultDirs: false,
+      managers: { cargo: '/usr/local/bin/cargo' },
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.3.2\n', stderr: '' }),
+    });
+    assert.equal(outdatedPlan.outdated, 1);
+    const outdatedItem = outdatedPlan.items[0];
+    assert.equal(outdatedItem.installed, true);
+    assert.equal(outdatedItem.installedVersion, '0.3.2');
+    assert.equal(outdatedItem.minVersion, '0.4.0');
+    assert.equal(outdatedItem.outdated, true);
+    assert.equal(outdatedItem.action, 'already-installed');
+    assert.match(outdatedItem.note, /--upgrade/);
+    assert.match(outdatedItem.note, /crew-flashmob graph upgrade/);
+
+    // 2. Current v0.4.0 is NOT outdated
+    const currentPlan = installTools.buildInstallPlan({
+      platform: 'darwin',
+      arch: 'arm64',
+      tools: ['crew-graph'],
+      env: soloEnv,
+      includeDefaultDirs: false,
+      managers: { cargo: '/usr/local/bin/cargo' },
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.4.0\n', stderr: '' }),
+    });
+    assert.equal(currentPlan.outdated, 0);
+    assert.equal(currentPlan.items[0].installedVersion, '0.4.0');
+    assert.equal(currentPlan.items[0].outdated, false);
+
+    // 3. --upgrade plans cargo --force upgrade (would-upgrade in dry-run)
+    const upgradePlan = installTools.buildInstallPlan({
+      platform: 'darwin',
+      arch: 'arm64',
+      tools: ['crew-graph'],
+      upgrade: true,
+      env: soloEnv,
+      includeDefaultDirs: false,
+      managers: { cargo: '/usr/local/bin/cargo' },
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.3.2\n', stderr: '' }),
+    });
+    assert.equal(upgradePlan.toUpgrade, 1);
+    assert.equal(upgradePlan.items[0].action, 'upgrade');
+    assert.ok(upgradePlan.items[0].args.includes('--force'));
+    const upgradeDry = installTools.executeInstallPlan(upgradePlan, { dryRun: true, env: soloEnv });
+    assert.equal(upgradeDry.results[0].status, 'would-upgrade');
+    assert.equal(upgradeDry.summary.wouldUpgrade, 1);
+
+    // 4. --enclave / CREW_ENCLAVE=1 hard-blocks remote install/upgrade & release download
+    const enclavePlan = installTools.buildInstallPlan({
+      platform: 'darwin',
+      arch: 'arm64',
+      tools: ['crew-graph'],
+      upgrade: true,
+      enclave: true,
+      env: soloEnv,
+      includeDefaultDirs: false,
+      managers: { 'github-release': process.execPath, cargo: '/usr/local/bin/cargo' },
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.3.2\n', stderr: '' }),
+    });
+    assert.equal(enclavePlan.enclave, true);
+    assert.equal(enclavePlan.blockedEnclave, 1);
+    assert.equal(enclavePlan.items[0].action, 'blocked-enclave');
+    let enclaveSpawns = 0;
+    const enclaveReport = installTools.executeInstallPlan(enclavePlan, {
+      dryRun: false,
+      env: soloEnv,
+      spawnFn: () => {
+        enclaveSpawns += 1;
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    });
+    assert.equal(enclaveSpawns, 0, '--enclave must never spawn installers');
+    assert.equal(enclaveReport.results[0].status, 'blocked-enclave');
+    assert.equal(enclaveReport.results[0].ok, false);
+    assert.equal(enclaveReport.summary.blockedEnclave, 1);
+
+    let fetchCalled = 0;
+    await assert.rejects(
+      () =>
+        installTools.installCrewGraphRelease({
+          platform: 'darwin',
+          arch: 'arm64',
+          env: { ...soloEnv, CREW_ENCLAVE: '1' },
+          destDir: path.join(tmp, 'enclave-bin'),
+          fetchFn: async () => {
+            fetchCalled += 1;
+            return Buffer.alloc(0);
+          },
+        }),
+      /blocked by enclave posture/i
+    );
+    assert.equal(fetchCalled, 0, 'enclave posture must hard-block before any network call');
+
+    // 5. FlashMob-owned outdated crew-graph recommends `crew-flashmob graph upgrade`
+    const ownedEnv = makeIsolatedCliEnv(tmp, { PATH: binDir });
+    fs.mkdirSync(ownedEnv.CREW_CONFIG_DIR, { recursive: true });
+    fs.writeFileSync(
+      path.join(ownedEnv.CREW_CONFIG_DIR, 'graph-owner.json'),
+      JSON.stringify({ schemaVersion: 1, owner: 'crew-flashmob', version: '0.5.0' }) + '\n',
+      'utf8'
+    );
+    const ownedOutdated = installTools.buildInstallPlan({
+      platform: 'darwin',
+      arch: 'arm64',
+      categories: ['graph'],
+      env: ownedEnv,
+      includeDefaultDirs: false,
+      managers: { cargo: '/usr/local/bin/cargo' },
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.3.2\n', stderr: '' }),
+    });
+    assert.equal(ownedOutdated.items[0].outdated, true);
+    assert.equal(ownedOutdated.items[0].command, 'crew-flashmob graph upgrade');
+    assert.match(ownedOutdated.items[0].note, /crew-flashmob graph upgrade/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
