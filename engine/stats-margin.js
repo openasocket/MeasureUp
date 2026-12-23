@@ -71,6 +71,11 @@ const {
   priceTokenWaterfall,
   priceCloudUsage,
 } = require('./pricing-store');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  capToonPayload,
+  resolveCliOutputFormat,
+} = require('./toon-format');
 
 const MAX_STDOUT_JSON_BYTES = 8192;
 const MAX_INPUT_FILE_BYTES = 32 * 1024 * 1024; // 32 MiB bounded input cap
@@ -462,13 +467,7 @@ function setNestedField(root, pathParts, value) {
   cur[pathParts[pathParts.length - 1]] = value;
 }
 
-/**
- * Scrub all string leaves via `hooks/ledger.js` and enforce hard `<= maxBytes` (8192B)
- * compact JSON stdout ceiling. Truncates large detail arrays via O(log N) binary search
- * while recording `truncated: true`, `artifactPath`, and omitted counts.
- */
-function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
-  const cap = Number.isInteger(maxBytes) && maxBytes >= 256 ? maxBytes : MAX_STDOUT_JSON_BYTES;
+function scrubPayloadForStdout(payload) {
   let clean = scrubValue(payload);
   if (!isPlainObject(clean)) {
     clean = { ok: true, value: clean };
@@ -505,6 +504,17 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     clean = strictScrub(clean, 0);
     json = JSON.stringify(clean);
   }
+  return { clean, json };
+}
+
+/**
+ * Scrub all string leaves via `hooks/ledger.js` and enforce hard `<= maxBytes` (8192B)
+ * compact JSON stdout ceiling. Truncates large detail arrays via O(log N) binary search
+ * while recording `truncated: true`, `artifactPath`, and omitted counts.
+ */
+function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
+  const cap = Number.isInteger(maxBytes) && maxBytes >= 256 ? maxBytes : MAX_STDOUT_JSON_BYTES;
+  let { clean, json } = scrubPayloadForStdout(payload);
 
   if (Buffer.byteLength(json, 'utf8') <= cap) {
     return json;
@@ -618,6 +628,16 @@ function truncateUtf8(str, maxBytes) {
     return minJson;
   }
   return JSON.stringify({ ok: working.ok !== false, truncated: true });
+}
+
+/**
+ * Scrub all string leaves via `hooks/ledger.js` and enforce hard `<= maxBytes` (8192B)
+ * TOON stdout ceiling, capping strictly AFTER TOON encoding for maximum row density.
+ */
+function formatBoundedToon(payload, maxBytes = MAX_TOON_OUTPUT_BYTES) {
+  const cap = Number.isInteger(maxBytes) && maxBytes >= 64 ? maxBytes : MAX_TOON_OUTPUT_BYTES;
+  const { clean } = scrubPayloadForStdout(payload);
+  return capToonPayload(clean, cap);
 }
 
 // ---------------------------------------------------------------------------
@@ -3254,6 +3274,8 @@ const BOOLEAN_FLAGS = new Set([
   'no-ai-audit',
   'no-crew-sqlite',
   'fail-on-gate',
+  'json',
+  'toon',
 ]);
 
 function parseCliArgs(argv) {
@@ -3326,7 +3348,8 @@ function buildHelpText() {
     '                      --spark-delta --out <path>',
     '',
     'Global Invariants:',
-    '  - Compact scrubbed JSON stdout capped at <= 8192 bytes (8 KiB).',
+    '  - Compact scrubbed JSON (default) or opt-in TOON (--format toon / --toon) stdout',
+    '    capped at <= 8192 bytes (8 KiB).',
     '  - Full tables written only to .local/ or contained --out (O_NOFOLLOW).',
     '  - --enclave forbids outbound network I/O and remote DuckDB extensions/URIs.',
   ].join('\n');
@@ -3361,6 +3384,7 @@ function runCli(argv = process.argv.slice(2), opts = {}) {
   };
 
   try {
+    const outputFormat = resolveCliOutputFormat(flags, 'json');
     let result;
     if (command === 'power-srm') {
       let baseParams = {};
@@ -3460,7 +3484,11 @@ function runCli(argv = process.argv.slice(2), opts = {}) {
     }
 
     // Reserve 1 byte for trailing LF so total stdout byte length is strictly <= 8192 bytes.
-    const stdout = `${formatBoundedJson(result, MAX_STDOUT_JSON_BYTES - 1)}\n`;
+    const serialized =
+      outputFormat === 'toon'
+        ? formatBoundedToon(result, MAX_TOON_OUTPUT_BYTES - 1)
+        : formatBoundedJson(result, MAX_STDOUT_JSON_BYTES - 1);
+    const stdout = `${serialized}\n`;
     const gateFailed = result && (result.gate === 'FAIL' || result.gate === 'PUSHBACK' || result.passed === false);
     const exitCode = flags['fail-on-gate'] === true && gateFailed ? 2 : 0;
     return { exitCode, stdout, stderr: '' };
@@ -3496,6 +3524,7 @@ module.exports = {
   writeContainedArtifact,
   scrubValue,
   formatBoundedJson,
+  formatBoundedToon,
   parseLooksSpec,
   computeObrienFlemingSchedule,
   computeObrienFlemingBoundary,

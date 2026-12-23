@@ -50,6 +50,11 @@ const {
   formatCrewPushback,
 } = require('../hooks/ledger');
 const { CREW_STORE_FILES } = require('../hooks/ensemble');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  capToonPayload,
+  resolveCliOutputFormat,
+} = require('./toon-format');
 
 const MAX_STDOUT_JSON_BYTES = 8192;
 const MAX_EVENTS_LINES = 10000;
@@ -790,13 +795,7 @@ function setNestedField(root, pathParts, value) {
   cur[pathParts[pathParts.length - 1]] = value;
 }
 
-/**
- * Scrub all string leaves and enforce hard `<= maxBytes` (default 8192B) compact JSON
- * stdout ceiling. Truncates bulky finding arrays cleanly via O(log N) binary search
- * while preserving gate verdict, `safeGateNonOverridable`, `summary`, `inboxProposal`, and `artifactPath`.
- */
-function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
-  const cap = Number.isInteger(maxBytes) && maxBytes >= 256 ? maxBytes : MAX_STDOUT_JSON_BYTES;
+function scrubPayloadForStdout(payload) {
   let clean = scrubValue(payload);
   if (!isPlainObject(clean)) {
     clean = { ok: true, value: clean };
@@ -835,6 +834,17 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     json = JSON.stringify(clean);
   }
   EXTRA_SECRET_GLOBAL_RE.lastIndex = 0;
+  return { clean, json };
+}
+
+/**
+ * Scrub all string leaves and enforce hard `<= maxBytes` (default 8192B) compact JSON
+ * stdout ceiling. Truncates bulky finding arrays cleanly via O(log N) binary search
+ * while preserving gate verdict, `safeGateNonOverridable`, `summary`, `inboxProposal`, and `artifactPath`.
+ */
+function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
+  const cap = Number.isInteger(maxBytes) && maxBytes >= 256 ? maxBytes : MAX_STDOUT_JSON_BYTES;
+  let { clean, json } = scrubPayloadForStdout(payload);
 
   if (Buffer.byteLength(json, 'utf8') <= cap) {
     return json;
@@ -950,6 +960,16 @@ function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
     safeGateNonOverridable: working.safeGateNonOverridable === true,
     truncated: true,
   });
+}
+
+/**
+ * Scrub all string leaves and enforce hard `<= maxBytes` (default 8192B) TOON
+ * stdout ceiling, capping strictly AFTER TOON encoding for maximum row density.
+ */
+function formatBoundedToon(payload, maxBytes = MAX_TOON_OUTPUT_BYTES) {
+  const cap = Number.isInteger(maxBytes) && maxBytes >= 64 ? maxBytes : MAX_TOON_OUTPUT_BYTES;
+  const { clean } = scrubPayloadForStdout(payload);
+  return capToonPayload(clean, cap);
 }
 
 // ---------------------------------------------------------------------------
@@ -2767,7 +2787,7 @@ function runAuditEvents(params = {}, opts = {}) {
 // CLI Argument Parser & Entrypoint
 // ---------------------------------------------------------------------------
 
-const BOOLEAN_FLAGS = new Set(['help', 'h', 'emit-inbox', 'no-artifact', 'fail-on-gate']);
+const BOOLEAN_FLAGS = new Set(['help', 'h', 'emit-inbox', 'no-artifact', 'fail-on-gate', 'json', 'toon']);
 
 function parseCliArgs(argv) {
   const args = Array.isArray(argv) ? argv : [];
@@ -2825,7 +2845,7 @@ function buildHelpText() {
     '                         double-fire hazards, and PII/CUI/PHI/PAN/secret leaks.',
     '                         Flags: --max-files <n> --out <path> --artifact-format json|csv',
     '                                --no-artifact --emit-inbox --root <dir> --cwd <dir>',
-    '                                --fail-on-gate',
+    '                                --fail-on-gate --format json|toon --toon --json',
     '  audit-events <jsonl>   Validate bounded JSONL event samples (up to 10,000 lines,',
     '                         O_NOFOLLOW) against the 6-point Typed Event Contract:',
     '                         snake_case name, integer schemaVersion >= 1, non-empty',
@@ -2833,12 +2853,14 @@ function buildHelpText() {
     '                         Flags: --input <jsonl> --max-lines <n> --max-dup-rate-pct <n>',
     '                                --out <path> --artifact-format json|csv --no-artifact',
     '                                --emit-inbox --root <dir> --cwd <dir> --fail-on-gate',
+    '                                --format json|toon --toon --json',
     '',
     'Hard Invariants:',
     '  - PII/CUI/PHI/PAN/secret leaks set gate="HARD_BLOCK", safeGateNonOverridable=true,',
     '    never echo raw leaked values, and include a redacted <4096B LF-only',
     '    .rainmaker-inbox.jsonl P0-MUST-FIX proposal (written only with --emit-inbox).',
-    '  - Compact scrubbed JSON stdout capped strictly at <= 8192 bytes (8 KiB).',
+    '  - Compact scrubbed JSON (default) or opt-in TOON (--format toon / --toon) stdout',
+    '    capped strictly at <= 8192 bytes (8 KiB).',
     '  - Full redacted findings CSV/JSON written to .local/ or contained --out (O_NOFOLLOW).',
   ].join('\n');
 }
@@ -2861,6 +2883,7 @@ function runCli(argv = process.argv.slice(2), opts = {}) {
   };
 
   try {
+    const outputFormat = resolveCliOutputFormat(flags, 'json');
     let result;
     if (command === 'scan-code') {
       const targetPath = flags.input || positional[0] || '.';
@@ -2888,7 +2911,11 @@ function runCli(argv = process.argv.slice(2), opts = {}) {
     }
 
     // Reserve 1 byte for trailing LF so total stdout byte length is strictly <= 8192 bytes.
-    const stdout = `${formatBoundedJson(result, MAX_STDOUT_JSON_BYTES - 1)}\n`;
+    const serialized =
+      outputFormat === 'toon'
+        ? formatBoundedToon(result, MAX_TOON_OUTPUT_BYTES - 1)
+        : formatBoundedJson(result, MAX_STDOUT_JSON_BYTES - 1);
+    const stdout = `${serialized}\n`;
     const exitCode = flags['fail-on-gate'] === true && !result.passed ? 2 : 0;
     return { exitCode, stdout, stderr: '' };
   } catch (err) {
@@ -2928,6 +2955,7 @@ module.exports = {
   writeContainedArtifact,
   scrubValue,
   formatBoundedJson,
+  formatBoundedToon,
   scanCodeSource,
   runScanCode,
   runAuditEvents,

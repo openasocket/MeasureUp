@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 'use strict';
 /**
  * MeasureUp Offline Pricing Dataset Loader & Unit-Economics Pricer (Zero External Deps).
@@ -27,6 +28,14 @@ const {
   resolveCrewConfigDir,
 } = require('../lib/fs-safe');
 const { findExecutableOnPath } = require('../hooks/tooling');
+const { findSensitiveViolation, sanitizeText } = require('../hooks/ledger');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  capToonPayload,
+  resolveCliOutputFormat,
+} = require('./toon-format');
+
+const MAX_STDOUT_JSON_BYTES = 8192;
 
 const DATASET_IDS = Object.freeze({
   model: 'litellm-model-pricing',
@@ -2321,11 +2330,302 @@ function priceCloudUsage(usageItems = [], catalogOrOpts = null, extraOpts = {}) 
   };
 }
 
+// ---------------------------------------------------------------------------
+// Read-Only CLI Surface (JSON default + opt-in TOON <= 8192B Axis A Ceiling)
+// ---------------------------------------------------------------------------
+
+function scrubPricingValue(val, depth = 0, seen = new WeakSet()) {
+  if (depth > 12) return '[truncated]';
+  if (val === null || val === undefined || typeof val === 'boolean') return val;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (typeof val === 'string') {
+    return findSensitiveViolation(val) ? sanitizeText(val, Math.min(240, Math.max(64, val.length))) : val;
+  }
+  if (typeof val === 'object') {
+    if (seen.has(val)) return '[circular]';
+    seen.add(val);
+    try {
+      if (Array.isArray(val)) return val.map((item) => scrubPricingValue(item, depth + 1, seen));
+      const out = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (v === undefined) continue;
+        const cleanKey = findSensitiveViolation(k) ? sanitizeText(k, 64) : k;
+        out[cleanKey] = scrubPricingValue(v, depth + 1, seen);
+      }
+      return out;
+    } finally {
+      seen.delete(val);
+    }
+  }
+  return sanitizeText(String(val), 160);
+}
+
+function formatBoundedJson(payload, maxBytes = MAX_STDOUT_JSON_BYTES) {
+  const cap = Number.isInteger(maxBytes) && maxBytes >= 256 ? maxBytes : MAX_STDOUT_JSON_BYTES;
+  let clean = scrubPricingValue(payload);
+  if (!isPlainObject(clean)) clean = { ok: true, value: clean };
+  let json = JSON.stringify(clean);
+  if (Buffer.byteLength(json, 'utf8') <= cap) return json;
+
+  const working = JSON.parse(json);
+  working.truncated = true;
+  if (!isPlainObject(working.truncatedArrays)) working.truncatedArrays = {};
+  for (const field of ['models', 'items', 'lineItems']) {
+    if (!Array.isArray(working[field]) || working[field].length === 0) continue;
+    const fullArr = working[field];
+    const fullLen = fullArr.length;
+    working[field] = [];
+    working.truncatedArrays[field] = fullLen;
+    const emptyJson = JSON.stringify(working);
+    if (Buffer.byteLength(emptyJson, 'utf8') > cap) continue;
+    let lo = 0;
+    let hi = fullLen - 1;
+    let bestLen = 0;
+    let bestJson = emptyJson;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      working[field] = fullArr.slice(0, mid);
+      working.truncatedArrays[field] = fullLen - mid;
+      const cand = JSON.stringify(working);
+      if (Buffer.byteLength(cand, 'utf8') <= cap) {
+        bestLen = mid;
+        bestJson = cand;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    working[field] = fullArr.slice(0, bestLen);
+    working.truncatedArrays[field] = fullLen - bestLen;
+    return bestJson;
+  }
+  const minimal = {
+    ok: working.ok !== false,
+    command: sanitizeText(String(working.command || 'pricing-store'), 64) || 'pricing-store',
+    truncated: true,
+  };
+  return JSON.stringify(minimal);
+}
+
+function formatBoundedToon(payload, maxBytes = MAX_TOON_OUTPUT_BYTES) {
+  const cap = Number.isInteger(maxBytes) && maxBytes >= 64 ? maxBytes : MAX_TOON_OUTPUT_BYTES;
+  let clean = scrubPricingValue(payload);
+  if (!isPlainObject(clean)) clean = { ok: true, value: clean };
+  return capToonPayload(clean, cap);
+}
+
+const CLI_BOOLEAN_FLAGS = new Set([
+  'help',
+  'h',
+  'enclave',
+  'delegate-to-crew',
+  'require-checksum',
+  'json',
+  'toon',
+]);
+
+function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const positional = [];
+  const flags = {};
+  for (let i = 0; i < args.length; i += 1) {
+    const token = String(args[i]);
+    if (token === '--') {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    if (token === '-h') {
+      flags.help = true;
+      continue;
+    }
+    if (token.startsWith('--')) {
+      const eqIdx = token.indexOf('=');
+      if (eqIdx > 2) {
+        flags[token.slice(2, eqIdx)] = token.slice(eqIdx + 1);
+      } else {
+        const key = token.slice(2);
+        if (CLI_BOOLEAN_FLAGS.has(key)) {
+          flags[key] = true;
+        } else if (i + 1 < args.length && !String(args[i + 1]).startsWith('--')) {
+          flags[key] = String(args[i + 1]);
+          i += 1;
+        } else {
+          flags[key] = true;
+        }
+      }
+      continue;
+    }
+    positional.push(token);
+  }
+  return { command: positional[0] || null, positional: positional.slice(1), flags };
+}
+
+function buildHelpText() {
+  return [
+    'MeasureUp Offline Pricing Dataset Loader & Unit-Economics Pricer (Read-Only CLI)',
+    '',
+    'Usage:',
+    '  node engine/pricing-store.js <subcommand> [options]',
+    '',
+    'Subcommands:',
+    '  models         List offline LLM model pricing table (filter: --provider, --tier)',
+    '  cloud          List offline cloud unit pricing table (filter: --provider, --category)',
+    '  lookup <id>    Look up a single model or cloud SKU (--kind model|cloud)',
+    '  price-tokens   Price an LLM token waterfall (--model --fresh-input --cache-read',
+    '                 --cache-write --output --reasoning --retries --local-tokens | --data-json)',
+    '  price-cloud    Price cloud usage items (--data-json <json>)',
+    '',
+    'Options:',
+    '  --format json|toon   Output format (default: json; opt-in TOON <= 8192B)',
+    '  --toon / --json      Format shorthands (contradictory flags fail closed)',
+    '  --enclave            Forbid all outbound network I/O',
+    '  --crew-config-dir    Override $CREW_CONFIG_DIR dataset root',
+    '  --require-checksum   Fail closed if SHA-256 is absent from current.json',
+    '  --delegate-to-crew   Allow read-only crew datasets query fallback',
+  ].join('\n');
+}
+
+function runCli(argv = process.argv.slice(2), opts = {}) {
+  const env = opts.env && typeof opts.env === 'object' ? opts.env : process.env;
+  const { command, positional, flags } = parseCliArgs(argv);
+
+  if (!command || command === '--help' || command === '-h' || command === 'help' || flags.help) {
+    return { exitCode: 0, stdout: `${buildHelpText()}\n`, stderr: '' };
+  }
+
+  const storeOpts = {
+    env,
+    enclave: flags.enclave === true,
+    delegateToCrew: flags['delegate-to-crew'] === true,
+    requireChecksum: flags['require-checksum'] === true,
+    ...(flags['crew-config-dir'] ? { crewConfigDir: flags['crew-config-dir'] } : {}),
+    ...(opts.spawnFn ? { spawnFn: opts.spawnFn } : {}),
+  };
+
+  try {
+    const outputFormat = resolveCliOutputFormat(flags, 'json');
+    let result;
+
+    if (command === 'models' || command === 'list-models') {
+      const catalog = loadModelPricingCatalog(storeOpts);
+      const providerFilter = flags.provider ? String(flags.provider).trim().toLowerCase() : null;
+      const tierFilter = flags.tier ? String(flags.tier).trim().toLowerCase() : null;
+      const models = Object.values(catalog.models)
+        .filter((m) => (!providerFilter || m.provider === providerFilter) && (!tierFilter || m.tier === tierFilter))
+        .sort((a, b) => a.model.localeCompare(b.model))
+        .map((m) => ({
+          model: m.model,
+          provider: m.provider,
+          tier: m.tier,
+          isLocal: m.isLocal,
+          input: m.input,
+          cacheRead: m.cacheRead,
+          cacheWrite: m.cacheWrite,
+          output: m.output,
+          reasoning: m.reasoning,
+          pricingSource: m.pricingSource,
+        }));
+      result = {
+        ok: true,
+        command: 'models',
+        pricingSource: catalog.pricingSource,
+        datasetVersion: catalog.version || null,
+        sha256Verified: Boolean(catalog.sha256Verified),
+        modelCount: models.length,
+        models,
+      };
+    } else if (command === 'cloud' || command === 'list-cloud') {
+      const catalog = loadCloudPricingCatalog(storeOpts);
+      const providerFilter = flags.provider ? String(flags.provider).trim().toLowerCase() : null;
+      const categoryFilter = flags.category ? String(flags.category).trim().toLowerCase() : null;
+      const items = Object.values(catalog.rates || {})
+        .filter((item) => (!providerFilter || item.provider === providerFilter) && (!categoryFilter || item.category === categoryFilter))
+        .sort((a, b) => a.key.localeCompare(b.key))
+        .map((item) => ({
+          key: item.key,
+          provider: item.provider,
+          category: item.category,
+          resource: item.resource,
+          unit: item.unit,
+          usdPerUnit: item.usdPerUnit,
+          region: item.region,
+          pricingSource: item.pricingSource,
+        }));
+      result = {
+        ok: true,
+        command: 'cloud',
+        pricingSource: catalog.pricingSource,
+        datasetVersion: catalog.version || null,
+        sha256Verified: Boolean(catalog.sha256Verified),
+        itemCount: items.length,
+        items,
+      };
+    } else if (command === 'lookup') {
+      const target = positional[0] || flags.model || flags.key;
+      if (!target) throw new Error('lookup requires a model id or cloud key');
+      const kind = String(flags.kind || 'model').trim().toLowerCase();
+      if (kind === 'cloud') {
+        const catalog = loadCloudPricingCatalog(storeOpts);
+        const match = lookupCloudUnitPrice(target, catalog);
+        result = { ok: Boolean(match), command: 'lookup', kind: 'cloud', query: target, match: match || null };
+      } else if (kind === 'model') {
+        const catalog = loadModelPricingCatalog(storeOpts);
+        const match = lookupModelPrice(target, catalog);
+        result = { ok: Boolean(match), command: 'lookup', kind: 'model', query: target, match: match || null };
+      } else {
+        throw new Error(`Invalid --kind "${kind}": expected "model" or "cloud"`);
+      }
+    } else if (command === 'price-tokens') {
+      const usage = flags['data-json'] ? JSON.parse(String(flags['data-json'])) : {};
+      if (flags.model !== undefined) usage.model = flags.model;
+      if (flags['fresh-input'] !== undefined) usage.freshInput = Number(flags['fresh-input']);
+      if (flags['cache-read'] !== undefined) usage.cacheRead = Number(flags['cache-read']);
+      if (flags['cache-write'] !== undefined) usage.cacheWrite = Number(flags['cache-write']);
+      if (flags.output !== undefined) usage.output = Number(flags.output);
+      if (flags.reasoning !== undefined) usage.reasoning = Number(flags.reasoning);
+      if (flags.retries !== undefined) usage.retries = Number(flags.retries);
+      if (flags['local-tokens'] !== undefined) usage.localControlPlaneTokens = Number(flags['local-tokens']);
+      result = { ok: true, command: 'price-tokens', ...priceTokenWaterfall(usage, storeOpts) };
+    } else if (command === 'price-cloud') {
+      const usageItems = flags['data-json'] ? JSON.parse(String(flags['data-json'])) : [];
+      result = { ok: true, command: 'price-cloud', ...priceCloudUsage(usageItems, storeOpts) };
+    } else {
+      throw new Error(`Unknown subcommand "${command}". Run with --help to see supported subcommands.`);
+    }
+
+    const serialized =
+      outputFormat === 'toon'
+        ? formatBoundedToon(result, MAX_TOON_OUTPUT_BYTES - 1)
+        : formatBoundedJson(result, MAX_STDOUT_JSON_BYTES - 1);
+    return { exitCode: 0, stdout: `${serialized}\n`, stderr: '' };
+  } catch (err) {
+    const errPayload = {
+      ok: false,
+      command: sanitizeText(String(command || 'pricing-store'), 64) || 'pricing-store',
+      code: (err && err.code) || 'E_PRICING_STORE',
+      error: sanitizeText(err && err.message ? err.message : String(err), 320) || 'Pricing store error',
+    };
+    return {
+      exitCode: 1,
+      stdout: '',
+      stderr: `${formatBoundedJson(errPayload, MAX_STDOUT_JSON_BYTES - 1)}\n`,
+    };
+  }
+}
+
+if (require.main === module) {
+  const { exitCode, stdout, stderr } = runCli(process.argv.slice(2));
+  if (stdout) process.stdout.write(stdout);
+  if (stderr) process.stderr.write(stderr);
+  process.exit(exitCode);
+}
+
 module.exports = {
   DATASET_IDS,
   SCRUBBED_ENV_KEYS,
   BUILTIN_MODEL_PRICING,
   BUILTIN_CLOUD_PRICING,
+  MAX_STDOUT_JSON_BYTES,
   scrubChildEnv,
   computeSha256Hex,
   queryCrewDataset,
@@ -2336,4 +2636,9 @@ module.exports = {
   lookupCloudUnitPrice,
   priceTokenWaterfall,
   priceCloudUsage,
+  formatBoundedJson,
+  formatBoundedToon,
+  parseCliArgs,
+  buildHelpText,
+  runCli,
 };
