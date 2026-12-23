@@ -78,7 +78,23 @@ function crewConfigDir(env = process.env) {
 }
 
 function claudeDir(env = process.env) {
-  return env.CLAUDE_CONFIG_DIR || path.join(homeDir(env), '.claude');
+  const safeEnv = env && typeof env === 'object' ? env : process.env;
+  if (typeof safeEnv.CLAUDE_CONFIG_DIR === 'string' && safeEnv.CLAUDE_CONFIG_DIR.trim()) {
+    return path.resolve(safeEnv.CLAUDE_CONFIG_DIR.trim());
+  }
+  return path.join(homeDir(safeEnv), '.claude');
+}
+
+/**
+ * Resolve Claude Code configuration directories in precedence order:
+ * explicit `CLAUDE_CONFIG_DIR` first, with safe read-only fallback to `~/.claude`
+ * when `CLAUDE_CONFIG_DIR` points to a non-default profile.
+ */
+function resolveClaudeConfigDirs(env = process.env) {
+  const safeEnv = env && typeof env === 'object' ? env : process.env;
+  const defaultRoot = path.resolve(path.join(homeDir(safeEnv), '.claude'));
+  const activeRoot = claudeDir(safeEnv);
+  return activeRoot !== defaultRoot ? [activeRoot, defaultRoot] : [defaultRoot];
 }
 
 function telemetryDir(env = process.env) {
@@ -369,6 +385,7 @@ module.exports = {
   configBase,
   crewConfigDir,
   claudeDir,
+  resolveClaudeConfigDirs,
   telemetryDir,
   configPath,
   readConfig,

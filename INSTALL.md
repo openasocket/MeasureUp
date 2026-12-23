@@ -30,6 +30,7 @@ measureup-sync
 | `--json` | Emit machine-readable JSON output for automation and CI smoke checks. |
 | `--pull` | Opt-in fast-forward update (`git pull --ff-only`) before syncing; runs only on a clean `main` branch with an `origin` remote. |
 | `--no-pull` | Explicitly skip `git pull` and remote harness CLI pull/install commands, syncing the local checkout only. |
+| `--no-hooks` | Managed standby install (also via `CREW_MANAGED_INSTALL=1`): syncs plugin caches and manifests while skipping eager per-persona hook wiring (`enabledPlugins["measureup@measureup"] = false` on Claude Code; omits standalone `hooks/cursor-adapter.js` entries on Cursor). |
 | `--harness <id[,id...]>` | Limit sync to specific harness(es). Accepts comma-separated IDs and/or repeated flags (alias: `--harnesses`). Valid IDs: `claude`, `codex`, `copilot`, `grok`, `antigravity`, `gemini`, `pi`, `opencode`, `cursor`. Unselected harnesses are left completely untouched; invalid or empty values fail closed with exit code `1`. |
 | `--mirror-skills` | Opt back in to mirroring standalone skill copies under `~/.<harness>/skills/measureup*` on the 5 plugin-native harnesses (`claude`, `codex`, `grok`, `antigravity`, `cursor`). By default, those harnesses **prune** duplicate standalone `measureup*` skill folders so slash commands and skills are not listed twice. |
 | `--antigravity-mode=<skills\|agents>` | Set Antigravity billing posture (`skills` = default `1x` quota mode; `agents` = reversible `4x` custom-agent rollback). Requires `=` syntax and accepts aliases (`skills`/`skill`/`1x`/`off`/`disabled`/`false`/`0` or `agents`/`agent`/`custom`/`4x`/`on`/`enabled`/`true`/`1`). Overrides `CREW_ANTIGRAVITY_MODE`. |
@@ -97,7 +98,7 @@ claude plugin install measureup@measureup
 # or: node scripts/install-all.js --harness claude
 ```
 
-Loads [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) and [`hooks/claude-hooks.json`](hooks/claude-hooks.json) for `SessionStart`, `SubagentStart`, `UserPromptSubmit`, and `PreToolUse` enforcement, and enables `measureup@measureup` in `~/.claude/settings.json`. Superseded cache versions under `~/.claude/plugins/cache/measureup/` are pruned automatically.
+Loads [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) and [`hooks/claude-hooks.json`](hooks/claude-hooks.json) for `SessionStart`, `SubagentStart`, `UserPromptSubmit`, and `PreToolUse` enforcement, and enables `measureup@measureup` in `~/.claude/settings.json` (or `false` under `--no-hooks` / `CREW_MANAGED_INSTALL=1`). When `CLAUDE_CONFIG_DIR` is unset, `scripts/install-all.js` automatically discovers and syncs all valid non-symlink sibling `~/.claude-*` profiles alongside `~/.claude`, links `@~/.claude/CLAUDE.md` on secondary profiles (opt-out via `CREW_CLAUDE_NO_IMPORT=1`) while stripping duplicate managed Crew blocks to prevent double token burn, and prunes superseded cache versions under each profile's `plugins/cache/measureup/`. When `CLAUDE_CONFIG_DIR` is explicitly set, only that profile root is synced.
 
 ### 2. OpenAI Codex
 
@@ -291,7 +292,9 @@ In standalone sessions, MeasureUp starts in **silent standby** (zero context byt
 | `ST_DISABLED` | unset | Set to `1` to disable SlopTimize (`st`) command prefixing cleanly. |
 | `SLOP_SERVER_URL` | unset | Optional SlopTimize server endpoint checked when resolving remote graph/tooling availability. |
 | `CREW_GIT_TRAILERS` | `1` | Set to `0` to omit the single-line `Crew:` git commit trailer. |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Override Claude Code configuration root. |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Override Claude Code configuration root (when set, installer syncs only that profile; hooks resolve it first with read-only fallback to `~/.claude`). |
+| `CREW_CLAUDE_NO_IMPORT` | `0` | Set to `1` to opt out of auto-linking `@~/.claude/CLAUDE.md` on secondary `~/.claude-*` profiles. |
+| `CREW_MANAGED_INSTALL` | `0` | Set to `1` (or pass `--no-hooks`) for CrewFlashMob-managed standby installation without eager per-persona hook wiring. |
 | `CODEX_HOME` | `~/.codex` | Override OpenAI Codex configuration root (`plugins/`, `skills/`, `config.toml`). |
 | `CURSOR_CONFIG_DIR` | `~/.cursor` | Override Cursor configuration root. |
 | `XDG_CONFIG_HOME` | `~/.config` | Base directory for `$XDG_CONFIG_HOME/measureup/config.json` (default `~/.config/measureup/config.json`). |

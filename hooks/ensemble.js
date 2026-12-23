@@ -12,6 +12,8 @@ const os = require('os');
 const path = require('path');
 const {
   isPlainObject,
+  assertNoAncestorSymlinks,
+  assertNotSymlinkIfExists,
   readRegularFileBounded,
   readJsonObjectBounded,
 } = require('../lib/fs-safe');
@@ -453,6 +455,28 @@ function getSiblingStoreFiles(selfId = 'measureup', env = process.env) {
   return stores;
 }
 
+function isSafeNonSymlinkDir(dirPath) {
+  try {
+    assertNoAncestorSymlinks(dirPath, 'claude plugin path');
+    const st = assertNotSymlinkIfExists(dirPath, 'claude plugin path');
+    return Boolean(st && st.isDirectory());
+  } catch {
+    return false;
+  }
+}
+
+function resolveClaudeSearchRoots(env = process.env, homeOverride = null) {
+  const safeEnv = env && typeof env === 'object' ? env : process.env;
+  const home = homeOverride || getHomeDir(safeEnv);
+  const defaultRoot = path.resolve(path.join(home, '.claude'));
+  const explicit =
+    typeof safeEnv.CLAUDE_CONFIG_DIR === 'string' && safeEnv.CLAUDE_CONFIG_DIR.trim()
+      ? path.resolve(safeEnv.CLAUDE_CONFIG_DIR.trim())
+      : '';
+  const activeRoot = explicit || defaultRoot;
+  return activeRoot !== defaultRoot ? [activeRoot, defaultRoot] : [defaultRoot];
+}
+
 function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = process.env) {
   const effectiveEnv = env && typeof env === 'object' ? env : process.env;
   const normalizedSelf = String(selfId || 'measureup').toLowerCase().trim();
@@ -477,7 +501,7 @@ function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = pro
   }
 
   const home = getHomeDir(effectiveEnv);
-  const claudeRoot = effectiveEnv.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  const claudeRoots = resolveClaudeSearchRoots(effectiveEnv, home);
   const codexRoot = effectiveEnv.CODEX_HOME || path.join(home, '.codex');
   const copilotRoot = path.join(home, '.copilot');
   const grokRoot = path.join(home, '.grok');
@@ -512,7 +536,7 @@ function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = pro
   );
   const harnessRootExists = (h) => {
     switch (h) {
-      case 'claude': return fs.existsSync(claudeRoot);
+      case 'claude': return claudeRoots.some((r) => isSafeNonSymlinkDir(r));
       case 'codex': return fs.existsSync(codexRoot);
       case 'copilot': return fs.existsSync(copilotRoot);
       case 'grok': return fs.existsSync(grokRoot);
@@ -537,18 +561,24 @@ function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = pro
       : null;
   const shouldScan = (h) => !scopedHarness || scopedHarness === h;
 
-  let claudeEnabled = null;
+  const claudeEnabledByRoot = [];
   if (shouldScan('claude')) {
-    const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
-    if (fs.existsSync(claudeSettingsPath)) {
-      try {
-        const settings = readJsonObjectBounded(claudeSettingsPath, MAX_SETTINGS_BYTES, 'claude settings.json');
-        if (isPlainObject(settings.enabledPlugins)) {
-          claudeEnabled = settings.enabledPlugins;
+    for (const cRoot of claudeRoots) {
+      let enabledMap = null;
+      if (isSafeNonSymlinkDir(cRoot)) {
+        const claudeSettingsPath = path.join(cRoot, 'settings.json');
+        if (fs.existsSync(claudeSettingsPath)) {
+          try {
+            const settings = readJsonObjectBounded(claudeSettingsPath, MAX_SETTINGS_BYTES, 'claude settings.json');
+            if (isPlainObject(settings.enabledPlugins)) {
+              enabledMap = settings.enabledPlugins;
+            }
+          } catch {
+            // Ignore malformed or symlinked settings.json
+          }
         }
-      } catch {
-        // Ignore malformed settings.json
       }
+      claudeEnabledByRoot.push(enabledMap);
     }
   }
 
@@ -566,14 +596,31 @@ function detectCrewEnsemble(selfId = 'measureup', cwd = process.cwd(), env = pro
 
   for (const id of registry.peerOrder) {
     if (detected.has(id)) continue;
-    // Claude Code
+    // Claude Code (active CLAUDE_CONFIG_DIR first, safe read-only fallback to ~/.claude)
     if (shouldScan('claude')) {
-      if (claudeEnabled && claudeEnabled[`${id}@${id}`] === true) {
-        detected.add(id);
-        continue;
-      }
-      if (fs.existsSync(path.join(claudeRoot, 'plugins', 'marketplaces', id))) {
-        if (!claudeEnabled || claudeEnabled[`${id}@${id}`] !== false) {
+      const primaryEnabled = claudeEnabledByRoot[0];
+      if (!(primaryEnabled && primaryEnabled[`${id}@${id}`] === false)) {
+        let foundInClaude = false;
+        for (let rIdx = 0; rIdx < claudeRoots.length; rIdx += 1) {
+          const cRoot = claudeRoots[rIdx];
+          if (!isSafeNonSymlinkDir(cRoot)) continue;
+          const cEnabled = claudeEnabledByRoot[rIdx];
+          if (cEnabled && cEnabled[`${id}@${id}`] === true) {
+            foundInClaude = true;
+            break;
+          }
+          if (cEnabled && cEnabled[`${id}@${id}`] === false) {
+            continue;
+          }
+          if (
+            isSafeNonSymlinkDir(path.join(cRoot, 'plugins', 'marketplaces', id)) ||
+            isSafeNonSymlinkDir(path.join(cRoot, 'plugins', 'cache', id))
+          ) {
+            foundInClaude = true;
+            break;
+          }
+        }
+        if (foundInClaude) {
           detected.add(id);
           continue;
         }
@@ -727,6 +774,7 @@ module.exports = {
   PERSONA_ID_RE,
   detectHarness,
   resolveCrewConfigDir,
+  resolveClaudeSearchRoots,
   hasForbiddenDescriptorContent,
   validatePersonaDescriptor,
   loadRegisteredPersonas,

@@ -69,6 +69,7 @@ test('tooling CLI flags: parseCliArgs accepts all valid tri-state forms & reject
     json: false,
     pull: false,
     noPull: false,
+    noHooks: false,
     mirrorSkills: false,
     harnesses: undefined,
     sloptimizeMode: undefined,
@@ -81,6 +82,7 @@ test('tooling CLI flags: parseCliArgs accepts all valid tri-state forms & reject
   assert.equal(installer.parseCliArgs(['--pull', '--no-pull']).pull, false);
   assert.equal(installer.parseCliArgs(['--pull', '--no-pull']).noPull, true);
   assert.equal(installer.parseCliArgs(['--mirror-skills']).mirrorSkills, true);
+  assert.equal(installer.parseCliArgs(['--no-hooks']).noHooks, true);
 
   assert.equal(installer.parseCliArgs(['--sloptimize']).sloptimizeMode, 'enabled');
   assert.equal(installer.parseCliArgs(['--no-sloptimize']).sloptimizeMode, 'disabled');

@@ -122,6 +122,37 @@ function mergeCursorHooksJson(existing, pluginId, pluginDir) {
   return base;
 }
 
+function stripCursorHooksJson(existing, pluginId) {
+  if (existing !== undefined && existing !== null && !isPlainObject(existing)) {
+    throw new Error('Invalid Cursor hooks.json: expected a JSON object');
+  }
+  const base = existing ? { ...existing } : {};
+  if (base.hooks !== undefined && !isPlainObject(base.hooks)) {
+    throw new Error('Invalid Cursor hooks.json: expected "hooks" to be a JSON object');
+  }
+  if (!base.hooks) return { next: base, changed: false };
+  const hooks = { ...base.hooks };
+  const marker = `/${pluginId}/hooks/cursor-adapter.js`;
+  const winMarker = `\\${pluginId}\\hooks\\cursor-adapter.js`;
+  let changed = false;
+
+  for (const spec of CURSOR_EVENTS) {
+    if (!Array.isArray(hooks[spec.event])) continue;
+    const prev = hooks[spec.event];
+    const filtered = prev.filter((item) => {
+      if (!item || typeof item !== 'object') return true;
+      const cmd = String(item.command || '');
+      return !cmd.includes(marker) && !cmd.includes(winMarker) && item._crewPersona !== pluginId;
+    });
+    if (filtered.length !== prev.length) {
+      changed = true;
+      hooks[spec.event] = filtered;
+    }
+  }
+  base.hooks = hooks;
+  return { next: base, changed };
+}
+
 function syncCursorHarness({
   rootDir,
   pluginId,
@@ -131,6 +162,7 @@ function syncCursorHarness({
   dryRun = false,
   syncItems = [],
   mirrorSkills = false,
+  noHooks = false,
 }) {
   const resolvedHome = home || (env && (env.HOME || env.USERPROFILE)) || os.homedir();
   const cursorRoot = resolveCursorRoot(resolvedHome, env);
@@ -258,22 +290,41 @@ function syncCursorHarness({
   const hooksFile = path.join(cursorRoot, 'hooks.json');
   assertNoAncestorSymlinks(hooksFile, 'cursor hooks.json');
   const hooksSt = assertNotSymlinkIfExists(hooksFile, 'cursor hooks.json');
-  let existingHooks = {};
-  if (hooksSt) {
-    existingHooks = readJsonObjectBounded(hooksFile, MAX_HOOKS_BYTES, 'cursor hooks.json');
-  }
-  const mergedHooks = mergeCursorHooksJson(existingHooks, pluginId, pluginDest);
-  writeAtomicNoFollow(
-    hooksFile,
-    JSON.stringify(mergedHooks, null, 2) + '\n',
-    'cursor hooks.json',
-    0o600
+  const skipHooks = Boolean(
+    noHooks || String((env && env.CREW_MANAGED_INSTALL) || '').trim() === '1'
   );
+  if (skipHooks) {
+    if (hooksSt) {
+      const existingHooks = readJsonObjectBounded(hooksFile, MAX_HOOKS_BYTES, 'cursor hooks.json');
+      const stripped = stripCursorHooksJson(existingHooks, pluginId);
+      if (stripped.changed) {
+        writeAtomicNoFollow(
+          hooksFile,
+          JSON.stringify(stripped.next, null, 2) + '\n',
+          'cursor hooks.json',
+          0o600
+        );
+      }
+    }
+  } else {
+    let existingHooks = {};
+    if (hooksSt) {
+      existingHooks = readJsonObjectBounded(hooksFile, MAX_HOOKS_BYTES, 'cursor hooks.json');
+    }
+    const mergedHooks = mergeCursorHooksJson(existingHooks, pluginId, pluginDest);
+    writeAtomicNoFollow(
+      hooksFile,
+      JSON.stringify(mergedHooks, null, 2) + '\n',
+      'cursor hooks.json',
+      0o600
+    );
+  }
 
   const suffixParts = [];
   if (mirroredSkills.length > 0) suffixParts.push(`mirrored ${mirroredSkills.length} skill(s)`);
   if (pruned.length > 0) suffixParts.push(`pruned ${pruned.length} standalone skill(s)`);
   const suffix = suffixParts.length > 0 ? ` · ${suffixParts.join(' · ')}` : '';
+  const hooksLabel = skipHooks ? 'rules & agents (no-hooks)' : 'rules, agents & hooks';
 
   return {
     harness: 'Cursor',
@@ -285,7 +336,7 @@ function syncCursorHarness({
     mirroredSkills,
     targets: [pluginDest],
     copiedCount,
-    action: `synced plugin, rules, agents & hooks -> v${version}${suffix}`,
+    action: `synced plugin, ${hooksLabel} -> v${version}${suffix}`,
   };
 }
 
@@ -296,5 +347,6 @@ module.exports = {
   resolveCursorRoot,
   findCursorBinary,
   mergeCursorHooksJson,
+  stripCursorHooksJson,
   syncCursorHarness,
 };

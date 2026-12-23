@@ -658,31 +658,40 @@ function writeContainedArtifact(outPath, content, cwd = process.cwd(), defaultFi
   return { absPath, relPath, bytes: Buffer.byteLength(content, 'utf8') };
 }
 
+const PAN_CANDIDATE_RE = /(?<![A-Za-z0-9])[3-6](?:[\d -]{12,22}\d)(?![A-Za-z0-9])/g;
+
 function scrubStringValue(val, maxLen = 400) {
   let s = String(val);
   if (!s) return s;
+  let mutated = false;
   if (EXTRA_SECRET_GLOBAL_RE.test(s)) {
     EXTRA_SECRET_GLOBAL_RE.lastIndex = 0;
     s = s.replace(EXTRA_SECRET_GLOBAL_RE, '[redacted]');
+    mutated = true;
   }
   EXTRA_SECRET_GLOBAL_RE.lastIndex = 0;
   if (findSensitiveViolation(s)) {
     s = sanitizeText(s, Math.min(maxLen, Math.max(64, s.length)));
+    mutated = true;
   }
-  // Defense-in-depth second sweep for Luhn PANs
-  if (detectSensitiveLeak(s)) {
-    s = s.replace(/(?<![A-Za-z0-9])[3-6](?:[\d -]{12,22}\d)(?![A-Za-z0-9])/g, (cand) => {
+  // Defense-in-depth second sweep for Luhn PANs (only re-runs full leak check if PAN/mutation occurred)
+  PAN_CANDIDATE_RE.lastIndex = 0;
+  if (PAN_CANDIDATE_RE.test(s)) {
+    PAN_CANDIDATE_RE.lastIndex = 0;
+    s = s.replace(PAN_CANDIDATE_RE, (cand) => {
       const digits = cand.replace(/\D+/g, '');
       return digits.length >= 13 && digits.length <= 19 && luhnCheck(digits) ? '[redacted]' : cand;
     });
-    if (detectSensitiveLeak(s)) {
-      return '[redacted]';
-    }
+    mutated = true;
+  }
+  PAN_CANDIDATE_RE.lastIndex = 0;
+  if (mutated && detectSensitiveLeak(s)) {
+    return '[redacted]';
   }
   return s;
 }
 
-function scrubValue(val, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) {
+function scrubValue(val, depth = 0, seen = new WeakSet(), state = { nodes: 0, keyCache: new Map() }) {
   if (depth > 12 || (state.nodes >= MAX_WALK_NODES && val !== null && typeof val === 'object')) {
     return '[truncated]';
   }
@@ -708,11 +717,16 @@ function scrubValue(val, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) 
         }
         return out;
       }
+      const keyCache = state.keyCache || (state.keyCache = new Map());
       const out = {};
       for (const [k, v] of Object.entries(val)) {
         if (v === undefined) continue;
         if (state.nodes >= MAX_WALK_NODES && depth > 0) break;
-        const cleanKey = findSensitiveViolation(k) ? sanitizeText(k, 64) : k;
+        let cleanKey = keyCache.get(k);
+        if (cleanKey === undefined) {
+          cleanKey = findSensitiveViolation(k) ? sanitizeText(k, 64) : k;
+          if (keyCache.size < 2048) keyCache.set(k, cleanKey);
+        }
         if (state.nodes >= MAX_WALK_NODES && v !== null && typeof v === 'object') {
           out[cleanKey] = Array.isArray(v) ? [] : '[truncated]';
           continue;
